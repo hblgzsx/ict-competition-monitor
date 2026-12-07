@@ -12,5 +12,5 @@ for(const meta of operators){
 }
 const current={schemaVersion:1,capturedAt:new Date().toISOString(),captureStartedAt:capturedAt,contest:{id:contestId,title:contest.title,endTime:contest.end_time,rule:contest.scoring_rule,visibleTestcaseCount:contest.visible_testcase_count},total:totalRanking(total),operators:results},archive=mergeArchive(previous,current);
 await mkdir(new URL('data/',root),{recursive:true});
-for(const [name,value] of [['archive.json',archive],['latest.json',current]]){const file=new URL('data/'+name,root),temp=new URL(file.href+'.tmp');await writeFile(temp,JSON.stringify(value));await rename(temp,file)}
+for(const [name,value] of [['archive.json',archive],['latest.json',current],['status.json',{capturedAt:current.capturedAt,teams:current.total.length,operators:results.length}]]){const file=new URL('data/'+name,root),temp=new URL(file.href+'.tmp');await writeFile(temp,JSON.stringify(value));await rename(temp,file)}
 console.log('完整采集完成',current.total.length+' 队',Object.keys(archive.submissions).length+' 份已观测提交');
