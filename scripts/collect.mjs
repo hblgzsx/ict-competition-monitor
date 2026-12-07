@@ -1,0 +1,16 @@
+import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
+import {normalizeOperator,totalRanking,mergeArchive} from '../lib/model.mjs';
+const root=new URL('../',import.meta.url),operators=JSON.parse(await readFile(new URL('data/operators.json',root))),contestId='6a9e2d04bf41025d60f21804',origin='https://cannjudge.cn';
+async function json(path){let error;for(let attempt=0;attempt<3;attempt++){try{const r=await fetch(origin+path,{headers:{Accept:'application/json','User-Agent':'ICT-Monitor/1.0 public ranking observer'},signal:AbortSignal.timeout(30000)});if(!r.ok){const e=Error('HTTP '+r.status+' '+path);e.status=r.status;throw e}return await r.json()}catch(e){error=e;if(e.status===401||e.status===403||e.status===429)throw e;if(attempt<2)await new Promise(r=>setTimeout(r,1000*(attempt+1)))}}throw error}
+const capturedAt=new Date().toISOString();let previous=null;try{previous=JSON.parse(await readFile(new URL('data/archive.json',root)))}catch{}
+const contest=await json('/api/contests/'+contestId),total=await json('/api/submissions/contest/'+contestId+'/stats');if(!Array.isArray(total)||!total.length)throw Error('总榜空白或封榜，保留已有数据');
+const results=[];
+for(const meta of operators){
+ const path='/api/problems/'+meta.id+'/ranking',first=await json(path+'?page=1&size=100'),rows=[...(first.rows??[])];if(!Number.isInteger(first.pages)||first.pages>100)throw Error('异常分页');
+ for(let page=2;page<=first.pages;page++){const next=await json(path+'?page='+page+'&size=100');if(next.total!==first.total||JSON.stringify(next.testcases)!==JSON.stringify(first.testcases))throw Error(meta.title+' 采集过程中榜单或基准变化，请下轮重试');rows.push(...next.rows)}
+ results.push(normalizeOperator(meta,{...first,rows},new Date().toISOString()));console.log(meta.title,rows.length+' 队',first.pages+' 页');
+}
+const current={schemaVersion:1,capturedAt:new Date().toISOString(),captureStartedAt:capturedAt,contest:{id:contestId,title:contest.title,endTime:contest.end_time,rule:contest.scoring_rule,visibleTestcaseCount:contest.visible_testcase_count},total:totalRanking(total),operators:results},archive=mergeArchive(previous,current);
+await mkdir(new URL('data/',root),{recursive:true});
+for(const [name,value] of [['archive.json',archive],['latest.json',current]]){const file=new URL('data/'+name,root),temp=new URL(file.href+'.tmp');await writeFile(temp,JSON.stringify(value));await rename(temp,file)}
+console.log('完整采集完成',current.total.length+' 队',Object.keys(archive.submissions).length+' 份已观测提交');
