@@ -1,7 +1,7 @@
-name: Collect and deploy ICT monitor
+name: Back up minute collector and deploy ICT monitor
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '13 */6 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -22,8 +22,8 @@ jobs:
         with:
           node-version: '22'
       - run: npm test
-      - name: Update complete public snapshot
-        run: npm run collect
+      - name: Back up minute collector history
+        run: node scripts/backup-cloud.mjs
       - name: Persist observed submissions and TBest ledger
         run: |
           git add data/latest.json data/archive.json data/status.json

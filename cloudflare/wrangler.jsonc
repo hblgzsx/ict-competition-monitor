@@ -1,0 +1,13 @@
+{
+ "$schema":"../../cann-ranking-monitor/node_modules/wrangler/config-schema.json",
+ "name":"ict-minute-collector",
+ "account_id":"54881318f42b2784dd12e2e7f6c3efa4",
+ "main":"worker.mjs",
+ "compatibility_date":"2026-12-01",
+ "workers_dev":true,
+ "triggers":{"crons":["* * * * *"]},
+ "vars":{"PAUSED":"false"},
+ "durable_objects":{"bindings":[{"name":"SAMPLER","class_name":"MinuteSampler"}]},
+ "migrations":[{"tag":"v1","new_sqlite_classes":["MinuteSampler"]}],
+ "observability":{"enabled":true,"head_sampling_rate":0.05}
+}
