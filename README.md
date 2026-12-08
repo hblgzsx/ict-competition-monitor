@@ -8,7 +8,7 @@
 
 `npm run collect` 完整采集所有分页，遇到失败、空榜、重复队伍、分页基准变化时保留已有有效快照。采集期间各算子有时间差。`data/archive.json` 保留本站捕获的各算子各队提交（同ID评测更新合并）和TBest事件，无法补回采样间隔中未捕获的提交。
 
-Cloudflare Workers + D1 原生采集：`ict-d1-monitor` 每分钟触发 Cron，通过私有服务 `ict-d1-collector` 顺序采集总榜和10个算子的全部分页。D1 负责规范化公开数据、校验分页、保存当前榜单及历史提交；验证完整后将账本、TBest事件和榜单在同一个事务中提交。失败保留该算子的最后有效快照；通过数据库租约避免重叠采集。隐藏点不写入可见耗时。仅变动记录写入历史账本，减少免费数据库写入量。
+Cloudflare Workers + D1 原生采集：`ict-d1-monitor` 每分钟触发 Cron，调用需要管理员密钥的 `ict-d1-collector`，最多3路并发采集总榜和10个算子的全部分页。`ict-d1-page` 每次处理两页，通过固定四行分组提取公开字段，再与旧快照比较；D1 按主键读取快照并保存变动记录，不遍历每行的隐藏测试结果。标准100行页面实测转换读取26行，结果顺序变化时按测试点ID回查，保留正确性。验证完整后将账本、TBest事件和榜单在同一个事务中提交。失败保留该算子的最后有效快照；通过数据库租约避免重叠采集。隐藏点不写入可见耗时。仅变动记录写入历史账本，减少免费数据库写入量。
 
 页面每60秒检查小型版本清单，有变化才读取榜单；无法连接时使用同源备用快照。GitHub Actions 每6小时备份完整账本和发布备用快照。比赛官方当前截止2027-03-04，采集器在次日00:05（北京时间）自动停止。单个算子可能更早截止。目标间隔不等于严格实时或不漏采。
 
@@ -18,4 +18,4 @@ Cloudflare Workers + D1 原生采集：`ict-d1-monitor` 每分钟触发 Cron，�
 
 2026-12-08：旧 Durable Objects 免费时长耗尽，改用上述 D1 架构，历史数据包含故障期间备用通道采集的记录。旧对象和原始账本保留，旧定时采集停用。D1 方案仍受 Workers/D1 免费额度约束，未开通付费套餐。
 
-部署顺序：先用 `cloudflare/native-schema.sql` 创建 D1 表；`node scripts/migrate-d1.mjs data/archive.json` 生成忽略目录中的迁移SQL，用 Wrangler D1 执行；依次发布 `cloudflare/native-collector.jsonc` 和 `cloudflare/native-api.jsonc`。管理员手动采样端点需要通过 Wrangler secret 配置 `ADMIN_TOKEN`，不放入前端或仓库。配置中的数据库ID、账户和私有服务名需要对应部署账户。`--history-only` 迁移仅合并历史，不覆盖实时榜单。`Standby minute collector` 保留为可手动启用的应急方案，日常采集运行在 Cloudflare。
+部署顺序：先用 `cloudflare/native-schema.sql` 创建 D1 表；`node scripts/migrate-d1.mjs data/archive.json` 生成忽略目录中的迁移SQL，用 Wrangler D1 执行；依次发布 `cloudflare/native-page.jsonc`、`cloudflare/native-collector.jsonc` 和 `cloudflare/native-api.jsonc`；三个 Worker 都需要同一个 `ADMIN_TOKEN`，处理接口通过鉴权保护。管理员手动采样端点需要通过 Wrangler secret 配置 `ADMIN_TOKEN`，不放入前端或仓库。配置中的数据库ID、账户和内部调用URL需要对应部署账户。`--history-only` 迁移仅合并历史，不覆盖实时榜单。`Standby minute collector` 保留为可手动启用的应急方案，日常采集运行在 Cloudflare。

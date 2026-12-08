@@ -1,4 +1,4 @@
-import {latestSnapshot,historySnapshot} from './lib/live-source.mjs';
+import {latestSnapshot,historySnapshot} from './lib/live-source.mjs?v=20261208-native';
 import {pageWindow,pageSizes} from './lib/pagination.mjs';
 import {number,valid,publicRows,csv} from './lib/model.mjs';
 const $=s=>document.querySelector(s),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),fmt=x=>number(x)?x.toFixed(2):'—',time=x=>valid(x)?x>=1000?(x/1000).toFixed(2)+' ms':x.toFixed(2)+' μs':'未公开',date=x=>x?new Date(x).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'未记录';

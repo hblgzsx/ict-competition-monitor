@@ -10,4 +10,3 @@ for(const line of lines)if(Buffer.byteLength(line)>95000&&line.startsWith('INSER
  const match=line.match(/^INSERT OR IGNORE INTO native_head VALUES\('([^']+)'/),id=match[1],value=id==='total'?total:operators.find(o=>o.id===id);const text=Array.from(JSON.stringify(value));let index=lines.indexOf(line);lines[index]=`INSERT OR IGNORE INTO native_head VALUES(${quote(id)},${quote(value.capturedAt)},'',NULL);`;let offset=0;while(offset<text.length){lines.splice(++index,0,`UPDATE native_head SET payload=payload||${quote(text.slice(offset,offset+20000).join(''))} WHERE id=${quote(id)} AND length(payload)= ${offset};`);offset+=20000}
 }
 await writeFile(root+'/seed.sql',lines.join('\n'));console.log(JSON.stringify({teams:total.total.length,operators:operators.length,submissions:Object.keys(submissions).length,events:events.length,bytes:Buffer.byteLength(lines.join('\n'))}));
-

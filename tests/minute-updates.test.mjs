@@ -13,6 +13,9 @@ test('unchanged live revision checks tiny metadata instead of downloading full t
  const result=await latestSnapshot(previous,{fetcher:async u=>{calls.push(u);return Response.json({revision:'1'})}});
  assert.deepEqual(calls,[cloudEndpoint+'/api/status']);assert.strictEqual(result.operators,previous.operators);
 });
+test('unchanged D1 heads retain the latest collection errors from status',async()=>{
+ const errors=[{operator:'op',message:'分页改变'}],result=await latestSnapshot({revision:'same',operators:[]},{fetcher:async()=>Response.json({revision:'same',collection:{provider:'cloudflare-d1',errors}})});assert.deepEqual(result.collection.errors,errors);assert.equal(result.collection.provider,'cloudflare-d1');
+});
 test('cloud errors keep an already newer snapshot instead of rolling it back to an old website backup',async()=>{
  const previous={capturedAt:'2026-12-07T00:00:00Z',revision:'1',operators:[],connection:'live'};
  const result=await latestSnapshot(previous,{fetcher:async()=>{throw Error('offline')}});assert.equal(result.capturedAt,previous.capturedAt);assert.equal(result.connection,'backup');
