@@ -6,7 +6,7 @@ const parts = ["total", ...operators.map(({id}) => id)];
 const deadline = Date.parse("2027-03-04T16:05:00Z");
 const routes = new Map([
   ["/api/status", "status"], ["/api/latest", "latest"],
-  ["/api/archive", "archive"], ["/api/history", "history"],
+  ["/api/archive", "archive"], ["/api/history", "history"], ["/api/rank-baseline", "rank-baseline"],
 ]);
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -21,6 +21,7 @@ function fullSnapshot(packet) {
   const rows = (part) => Object.values(part.rows).sort(rankOrder);
   return {
     ...status,
+    boardTimes: times,
     schemaVersion: 1,
     contest: lookup.total.metadata.contest,
     total: rows(lookup.total),
@@ -151,6 +152,15 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, fetcher = fetc
     if (request.method !== "GET" || !routes.has(path)) return reply({error: "Not found"}, 404);
     try {
       const mode = routes.get(path);
+      if (mode === "rank-baseline") {
+        const board = url.searchParams.get("board"), period = url.searchParams.get("period");
+        const at = Date.parse(url.searchParams.get("at"));
+        if (!parts.includes(board) || !["previous", "hour", "yesterday"].includes(period) || !Number.isFinite(at)) {
+          return reply({error: "Invalid board comparison"}, 400);
+        }
+        const baseline = await rpc("rank_baseline", {p_board:board,p_at:new Date(at).toISOString(),p_period:period});
+        return publicResponse(baseline,request);
+      }
       const since = mode === "latest" || mode === "history" ? url.searchParams.get("since") : null;
       const history = mode === "archive" || mode === "history";
       const readMode = mode === "archive" ? "archive-meta" : mode;

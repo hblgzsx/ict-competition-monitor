@@ -171,3 +171,57 @@
   .trend-legend{margin-inline:12px}
   .trend-point-nav{margin-left:0}
 }
+
+/* Compact controls for comparing official ranking snapshots. */
+.ranking-toolbar-hint,.ranking-controls,.rank-target,.rival-tools{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.ranking-toolbar-hint{padding:0 24px 12px;color:var(--muted);font-size:12px}
+.ranking-controls{min-width:0}
+.ranking-controls label,.rank-target form{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.ranking-controls label{min-width:0;max-width:100%}
+.ranking-controls select{min-width:0}
+.ranking-controls small{overflow-wrap:anywhere}
+td .rank-change,.rival-rank .rank-change{font-weight:650;font-size:11px;font-variant-numeric:tabular-nums}
+.rank-change.positive{color:var(--green)}
+.rank-change.negative{color:var(--red)}
+.ranking-insights{margin:0 24px 16px;display:grid;gap:8px}
+.rank-target,.rank-detail-panel{background:var(--sub);border:1px solid var(--line);border-radius:10px}
+.rank-target{justify-content:space-between;padding:12px}
+.rank-target-content{min-width:0}
+.rank-target h3{margin:0 0 6px}
+.rank-target-summary{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 0 2px}
+.rank-target-summary strong{color:var(--blue);font-size:18px}
+.rank-target-summary span{font-variant-numeric:tabular-nums}
+#rank-goal-input{min-width:0;width:76px;padding:6px 8px}
+.rank-target form button,.rival-tools button,.rival-toggle,.ranking-toolbar-hint button,.ranking-controls button{font-size:12px;padding:5px 8px}
+.rank-detail-panel>summary{cursor:pointer;padding:11px 12px;font-weight:650}
+.rank-detail-panel>summary small{font-weight:400;margin-left:8px}
+.rank-detail-panel[open]>summary{border-bottom:1px solid var(--line)}
+.rival-tools{padding:10px 12px 0}
+.rival-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px;padding:10px 12px 12px}
+.rival-team{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 9px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.rival-team small{grid-column:1;overflow-wrap:anywhere}
+.rival-team .link{font-weight:650;overflow-wrap:anywhere}
+.rival-rank{font-variant-numeric:tabular-nums;white-space:nowrap}
+.rival-rank small{display:inline;margin-left:6px}
+.rival-toggle{justify-self:end;align-self:end}
+.rival-toggle[aria-pressed=true]{color:var(--blue);border-color:var(--blue)}
+.heatmap-key{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:10px 12px;color:var(--muted);font-size:11px}
+.heatmap-key span{border-radius:5px;padding:3px 6px}
+.rank-top{background:color-mix(in srgb,var(--green) 24%,var(--panel))}
+.rank-upper{background:color-mix(in srgb,var(--blue) 21%,var(--panel))}
+.rank-mid{background:color-mix(in srgb,var(--blue) 10%,var(--panel))}
+.rank-lower{background:var(--panel)}
+.rank-heatmap thead th{font-size:11px;padding:9px 5px}
+.rank-heatmap td{padding:5px}
+.rank-tile{width:100%;min-width:0;padding:5px 3px;font-size:12px;overflow-wrap:anywhere}
+.rank-tile small{margin:2px 0 0}
+@media(max-width:650px){
+  .ranking-insights{margin:0 12px 14px}
+  .ranking-toolbar-hint{padding-inline:14px}
+  .rank-detail-panel>summary small{display:block;margin-top:4px}
+  .ranking-controls select{font-size:12px;padding:6px 7px}
+  .rank-heatmap .rank-tile{display:flex;justify-content:space-between;align-items:center;padding:5px 8px;gap:6px;text-align:left}
+}
+.rival-row td.name .link{color:var(--blue)}
