@@ -3,15 +3,21 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: '单轮采集分钟数（1–45，接力轮默认45）'
+        default: '45'
+        required: false
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: ict-live-fallback
   cancel-in-progress: false
 jobs:
   standby:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -22,6 +28,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node scripts/live-fallback.mjs
+      - id: sample
+        run: node scripts/live-fallback.mjs
         env:
-          DURATION_MINUTES: '12'
+          DURATION_MINUTES: ${{ inputs.duration_minutes || '45' }}
+      - name: Hand off to the next collector run
+        if: always() && !cancelled() && steps.sample.outputs.relay != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%s)" -ge "$(date -u -d '2027-03-04 16:05:00' +%s)" ]; then exit 0; fi
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/live-fallback.yml/dispatches" --method POST -f ref=main
