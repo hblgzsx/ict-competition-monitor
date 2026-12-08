@@ -44,3 +44,4 @@ document.addEventListener('change',e=>{const id=e.target.id,v=e.target.value;if(
 document.addEventListener('keydown',e=>{if(e.target.matches('circle[data-event]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
 document.addEventListener('click',e=>{if(e.target.id==='clear-compare'){compare.clear();render()}});$('#close-detail').onclick=()=>$('#detail').close();$('#theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;save('theme',t)};$('#refresh').onclick=refresh;window.addEventListener('hashchange',render);setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});await refresh();
 
+
