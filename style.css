@@ -3,3 +3,25 @@
 
 /* Tables follow the document flow; mobile rows expose every labelled field. */
 .table-wrap{overflow:visible;max-height:none}table{table-layout:fixed;white-space:normal}th,td{white-space:normal;overflow-wrap:anywhere;padding:13px 9px;vertical-align:top}.name{min-width:0;max-width:none}td small,.link,.tag{white-space:normal;overflow-wrap:anywhere}.pager{gap:12px;flex-wrap:wrap}.pager label{display:inline-flex;align-items:center;gap:6px}.pager select{padding:7px;min-width:64px}.card{overflow:visible}.card-head,.filters,.note{border-radius:12px}th{position:static}.table-wrap td:first-child{font-variant-numeric:tabular-nums}@media(max-width:1000px){.table-wrap table,.table-wrap tbody,.table-wrap tr,.table-wrap td{display:block;width:100%}.table-wrap thead{display:none}.table-wrap tbody tr{padding:12px 16px;border-bottom:1px solid var(--line)}.table-wrap tbody tr td{display:grid;grid-template-columns:minmax(95px,32%) minmax(0,1fr);column-gap:12px;text-align:left;border:0;padding:7px 0}.table-wrap td:before{content:attr(data-label);color:var(--muted);font-size:12px}.table-wrap td small{grid-column:2}.table-wrap td .star{grid-column:2;justify-self:start}.table-wrap td .star+.link{grid-column:2}.table-wrap td.num{text-align:left}.table-wrap td.empty{display:block}.pager{padding:14px}.pager .tools{gap:7px}.pager select{max-width:100px}.table-wrap .tag{justify-self:start}dialog{max-width:96vw}}
+.nav-bar{display:flex;align-items:center;gap:16px;border-bottom:1px solid var(--line)}
+.nav-bar nav{flex:1;min-width:0;border:0}
+#my-team{display:flex;align-items:center;gap:9px;min-width:0;max-width:44%;white-space:nowrap;padding:7px 11px}
+#my-team b{color:var(--blue);font-size:12px;flex:none}
+#my-team span{overflow:hidden;text-overflow:ellipsis}
+.pinned.mine{background:color-mix(in srgb,var(--blue) 12%,var(--panel))}
+.pinned.mine td:first-child small{color:var(--blue);font-weight:700}
+#team-picker{width:min(480px,calc(100vw - 28px));padding:20px;max-height:85vh}
+.picker-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
+.picker-search-label{display:block;color:var(--muted);font-size:12px;margin-bottom:6px}
+#team-picker-search{width:100%;min-width:0}
+#team-picker-results{list-style:none;margin:10px 0 0;padding:0;max-height:min(43vh,330px);overflow:auto}
+#team-picker-results button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;margin-bottom:4px;overflow-wrap:anywhere}
+#team-picker-results button[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
+#team-picker-results button small{white-space:nowrap}
+.picker-empty{padding:16px;color:var(--muted)}
+.picker-actions{text-align:right;margin-top:10px}
+@media(max-width:650px){
+ .nav-bar{gap:10px}
+ #my-team{max-width:42%;display:grid;gap:2px;text-align:left;padding:5px 8px}
+ #my-team span{font-size:12px}
+}
