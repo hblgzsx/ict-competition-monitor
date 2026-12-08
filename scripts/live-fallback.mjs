@@ -1,0 +1,21 @@
+import {readFile,writeFile,mkdir,copyFile} from 'node:fs/promises';
+import {execFileSync,spawnSync} from 'node:child_process';
+const live='.state/live',files=['archive.json','latest.json','status.json'],duration=Number(process.env.DURATION_MINUTES??12)*60000,stop=Date.now()+duration,deadline=Date.parse('2027-03-04T16:05:00Z');
+const git=args=>execFileSync('git',['-C',live,...args],{stdio:'inherit'});
+await mkdir(live+'/data',{recursive:true});
+// The repository's live branch retains all submissions, separately from source deployments.
+try{const remote=JSON.parse(await readFile(live+'/data/archive.json')),local=JSON.parse(await readFile('data/archive.json'));if(Date.parse(remote.capturedAt)>Date.parse(local.capturedAt))for(const file of files)await copyFile(live+'/data/'+file,'data/'+file)}catch{}
+while(Date.now()<stop&&Date.now()<deadline){
+ const start=Date.now();
+ try{
+  const r=await fetch('https://ict-minute-collector.cann-ranking-monitor.workers.dev/api/status',{signal:AbortSignal.timeout(15000)});
+  const status=r.ok?await r.json():null;
+  if(r.ok&&r.headers.get('X-ICT-Source')!=='github'&&status?.capturedAt&&Date.now()-Date.parse(status.capturedAt)<180000){console.log('Cloudflare sampler healthy; standby collector is idle.');break}
+ }catch{}
+ try{
+  const result=spawnSync(process.execPath,['scripts/collect.mjs'],{stdio:'inherit',timeout:240000});if(result.status!==0)throw Error('完整采集未成功，保留有效快照');
+  for(const file of files)await copyFile('data/'+file,live+'/data/'+file);
+  git(['add','data']);git(['-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m','Publish complete standby minute snapshot']);git(['push','origin','HEAD:live']);
+ }catch(error){console.error(error.message)}
+ const wait=Math.max(0,60000-(Date.now()-start));if(Date.now()+wait>=stop)break;await new Promise(resolve=>setTimeout(resolve,wait));
+}

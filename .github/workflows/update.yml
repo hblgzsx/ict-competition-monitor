@@ -23,7 +23,7 @@ jobs:
           node-version: '22'
       - run: npm test
       - name: Back up minute collector history
-        run: node scripts/backup-cloud.mjs
+        run: node scripts/backup-cloud.mjs || npm run collect
       - name: Persist observed submissions and TBest ledger
         run: |
           git add data/latest.json data/archive.json data/status.json

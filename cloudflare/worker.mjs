@@ -1,9 +1,10 @@
 import {DurableObject} from 'cloudflare:workers';
 import operators from '../data/operators.json';
 import {collectOperator,collectTotal,operatorUpdate,nextDelay} from './sampler.mjs';
+import {mapConcurrent} from '../lib/concurrency.mjs';
 const site='https://hblgzsx.github.io/ict-competition-monitor';
 const until=Date.parse('2027-03-04T16:05:00Z');
-const headers={'Content-Type':'application/json; charset=utf-8','Access-Control-Allow-Origin':'*','Cache-Control':'no-store'};
+const headers={'Content-Type':'application/json; charset=utf-8','Access-Control-Allow-Origin':'*','Access-Control-Expose-Headers':'X-ICT-Source','Cache-Control':'no-store'};
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers});
 const stub=(env,key)=>env.SAMPLER.get(env.SAMPLER.idFromName(key));
 export class MinuteSampler extends DurableObject{
@@ -16,7 +17,16 @@ export class MinuteSampler extends DurableObject{
   if(this.starting)return this.starting;
   if(Date.now()-(this.get('lastStartAttempt')??0)<60000)return;
   this.put('lastStartAttempt',Date.now());
-  this.starting=(async()=>{await this.bootstrap();await this.ensure('total');await Promise.all(operators.map((o,i)=>stub(this.env,o.id).ensure(o.id,(i+1)*4000)))})().finally(()=>{this.starting=null});return this.starting;
+  this.starting=(async()=>{await this.bootstrap();await this.importStandby();await this.ensure('total')})().finally(()=>{this.starting=null});return this.starting;
+ }
+ async ingestHistory(part){
+  // Preserve both ledgers when returning from the standby collector.
+  for(const [key,row] of Object.entries(part.submissions)){const old=this.sql.exec('SELECT payload FROM submissions WHERE key=?',key).toArray()[0];if(!old)this.sql.exec('INSERT INTO submissions VALUES(?,?)',key,JSON.stringify(row));else{const current=JSON.parse(old.payload);if(Date.parse(row.lastObservedAt)>Date.parse(current.lastObservedAt))this.sql.exec('UPDATE submissions SET payload=? WHERE key=?',JSON.stringify({...row,firstObservedAt:[row.firstObservedAt,current.firstObservedAt].filter(Boolean).sort()[0]}),key)}}
+  for(const e of part.events)this.sql.exec('INSERT OR IGNORE INTO events VALUES(?,?)',e.at+':'+e.caseId,JSON.stringify(e));
+ }
+ async importStandby(){
+  if(Date.now()-(this.get('standbyChecked')??0)<300000)return;this.put('standbyChecked',Date.now());
+  try{const base='https://raw.githubusercontent.com/hblgzsx/ict-competition-monitor/live/data/',response=await fetch(base+'status.json?t='+Date.now());if(!response.ok)return;const status=await response.json();if(status.revision===this.get('standbyImported'))return;const archiveResponse=await fetch(base+'archive.json?t='+Date.now());if(!archiveResponse.ok)return;const archive=await archiveResponse.json();for(const op of operators)await stub(this.env,op.id).ingestHistory({submissions:Object.fromEntries(Object.entries(archive.submissions).filter(([,r])=>r.operatorId===op.id)),events:archive.events.filter(e=>e.operatorId===op.id)});this.put('standbyImported',status.revision)}catch(error){console.error('Standby history import failed: '+error.message)}
  }
  async bootstrap(){
   try{
@@ -33,15 +43,18 @@ export class MinuteSampler extends DurableObject{
  }
  async seed(key,archive){if(this.get('snapshot'))return;this.put('key',key);if(key==='total'){const {operators:ignored,submissions:ignored2,events:ignored3,...snapshot}=archive;this.put('snapshot',snapshot)}else{const op=archive.operators[0];this.put('snapshot',op);this.put('startedAt',archive.startedAt??op.capturedAt);for(const [k,r] of Object.entries(archive.submissions??{}))this.sql.exec('INSERT OR IGNORE INTO submissions VALUES(?,?)',k,JSON.stringify(r));for(const e of archive.events??[])this.sql.exec('INSERT OR IGNORE INTO events VALUES(?,?)',e.at+':'+e.caseId,JSON.stringify(e))}}
  async ensure(key,delay=0){if(this.env.PAUSED==='true'||Date.now()>until)return;this.put('key',key);const alarm=await this.ctx.storage.getAlarm();if(alarm===null||alarm<Date.now()-120000)await this.ctx.storage.setAlarm(Date.now()+delay+100)}
+ async accept(current){
+  const previous=this.get('snapshot'),update=operatorUpdate(previous?{operators:[previous],events:[],submissions:{}}:null,current),oldRows=new Map(previous?.rows.map(r=>[r.id,r])??[]),signature=r=>JSON.stringify([r.submissionId,r.score,r.status,r.submitter,r.submittedAt,r.times,r.statuses]);
+  for(const row of current.rows){if(!row.submissionId||oldRows.has(row.id)&&signature(oldRows.get(row.id))===signature(row))continue;const k=current.id+':'+row.id+':'+row.submissionId,old=this.sql.exec('SELECT payload FROM submissions WHERE key=?',k).toArray()[0],value=JSON.parse(old?.payload??'null');this.sql.exec('INSERT INTO submissions VALUES(?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload',k,JSON.stringify({...row,operatorId:current.id,operator:current.title,firstObservedAt:value?.firstObservedAt??current.capturedAt,lastObservedAt:current.capturedAt}))}
+  for(const e of update.events)this.sql.exec('INSERT OR IGNORE INTO events VALUES(?,?)',e.at+':'+e.caseId,JSON.stringify(e));this.put('snapshot',current);this.put('error',null);
+ }
  async alarm(){
+  // Old per-operator alarms expire without rescheduling. Only total performs I/O.
+  if(this.get('key')!=='total')return;
   if(this.running||this.env.PAUSED==='true'||Date.now()>until)return;this.running=true;let failures=this.get('failures')??0,delay=60000;const started=Date.now();await this.ctx.storage.setAlarm(started+60000);
-  try{const key=this.get('key');if(key==='total')this.put('snapshot',await collectTotal());else{
-    const meta=operators.find(o=>o.id===key);if(!meta)throw Error('算子ID无效');const current=await collectOperator(meta),previous=this.get('snapshot'),update=operatorUpdate(previous?{operators:[previous],events:[],submissions:{}}:null,current);
-    // Update only changed submission records. Heartbeats do not rewrite the ledger.
-    const oldRows=new Map(previous?.rows.map(r=>[r.id,r])??[]),signature=r=>JSON.stringify([r.submissionId,r.score,r.status,r.submitter,r.submittedAt,r.times,r.statuses]);
-    for(const row of current.rows){if(!row.submissionId)continue;if(oldRows.has(row.id)&&signature(oldRows.get(row.id))===signature(row))continue;const k=current.id+':'+row.id+':'+row.submissionId,old=this.sql.exec('SELECT payload FROM submissions WHERE key=?',k).toArray()[0],value=JSON.parse(old?.payload??'null');this.sql.exec('INSERT INTO submissions VALUES(?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload',k,JSON.stringify({...row,operatorId:current.id,operator:current.title,firstObservedAt:value?.firstObservedAt??current.capturedAt,lastObservedAt:current.capturedAt}))}
-    for(const e of update.events)this.sql.exec('INSERT OR IGNORE INTO events VALUES(?,?)',e.at+':'+e.caseId,JSON.stringify(e));this.put('snapshot',current);
-   }this.put('failures',0);this.put('error',null)
+  try{this.put('snapshot',await collectTotal());const errors=[];
+   await mapConcurrent(operators,3,async meta=>{try{await stub(this.env,meta.id).accept(await collectOperator(meta))}catch(error){errors.push({operator:meta.title,message:error.message})}});
+   if(errors.length)throw Error(errors.map(e=>e.operator+': '+e.message).join('; '));this.put('failures',0);this.put('error',null)
   }catch(error){failures++;delay=nextDelay(failures,error.retryAfter);this.put('failures',failures);this.put('error',{at:new Date().toISOString(),message:error.message})}
   finally{this.running=false;if(Date.now()<until)await this.ctx.storage.setAlarm(Math.max(started+delay,Date.now()+1000))}
  }
@@ -63,9 +76,13 @@ export default {
  async fetch(request,env,ctx){
   if(request.method==='OPTIONS')return new Response(null,{headers:{...headers,'Access-Control-Allow-Methods':'GET, OPTIONS'}});if(request.method!=='GET')return json({error:'只读接口'},405);
   try{const path=new URL(request.url).pathname;if(path==='/api/status'){const results=await Promise.all(['total',...operators.map(o=>o.id)].map(k=>stub(env,k).status()));if(results.some(r=>!r.capturedAt)){ctx.waitUntil(stub(env,'total').start());return json({error:'采集器初始化中',parts:results},503)}return json({revision:results.map(r=>r.capturedAt).join('|'),capturedAt:results.map(r=>r.capturedAt).sort()[0],intervalSeconds:60,errors:results.map(r=>r.error).filter(Boolean)})}
-   if(path==='/api/latest')return stub(env,'total').serve('latest');
-   if(path==='/api/archive')return stub(env,'total').serve('archive');
+   if(path==='/api/latest'){const response=await stub(env,'total').serve('latest');if(!response.ok)throw Error('实时读取失败');return response}
+   if(path==='/api/archive'){const response=await stub(env,'total').serve('archive');if(!response.ok)throw Error('实时归档读取失败');return response}
    return json({error:'Not found'},404);
-  }catch(error){return json({error:error.message},503)}
+  }catch(error){
+   const name={'/api/status':'status.json','/api/latest':'latest.json','/api/archive':'archive.json'}[new URL(request.url).pathname];
+   if(name)try{const response=await fetch('https://raw.githubusercontent.com/hblgzsx/ict-competition-monitor/live/data/'+name+'?t='+Date.now(),{signal:AbortSignal.timeout(20000)});if(response.ok)return new Response(response.body,{headers:{...headers,'X-ICT-Source':'github','X-ICT-Fallback-Reason':'Realtime service unavailable'}})}catch{}
+   return json({error:error.message},503)
+  }
  }
 };

@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {pageWindow} from '../lib/pagination.mjs';
 import {latestSnapshot,cloudEndpoint} from '../lib/live-source.mjs';
 import {collectOperator,nextDelay} from '../cloudflare/sampler.mjs';
+import {mapConcurrent} from '../lib/concurrency.mjs';
 test('page sizes, direct page changes, filtered bounds and show-all preserve every row',()=>{
  assert.deepEqual(pageWindow(912,100,9),{size:100,page:9,pages:10,start:900,end:912});
  assert.deepEqual(pageWindow(912,0,12),{size:0,page:0,pages:1,start:0,end:912});
@@ -15,6 +16,18 @@ test('unchanged live revision checks tiny metadata instead of downloading full t
 test('cloud errors keep an already newer snapshot instead of rolling it back to an old website backup',async()=>{
  const previous={capturedAt:'2026-12-07T00:00:00Z',revision:'1',operators:[],connection:'live'};
  const result=await latestSnapshot(previous,{fetcher:async()=>{throw Error('offline')}});assert.equal(result.capturedAt,previous.capturedAt);assert.equal(result.connection,'backup');
+});
+test('quota failure immediately upgrades the page from a newer same-origin snapshot',async()=>{
+ const previous={capturedAt:'2026-12-07T00:00:00Z',revision:'old',operators:[],connection:'live'},updated={schemaVersion:1,capturedAt:'2026-12-08T10:00:00Z',operators:Array(10).fill({})};
+ const result=await latestSnapshot(previous,{fetcher:async url=>{if(url.startsWith(cloudEndpoint))return Response.json({error:'Exceeded allowed duration'},{status:503});if(url.includes('status.json'))return Response.json({capturedAt:updated.capturedAt});return Response.json(updated)}});
+ assert.equal(result.capturedAt,updated.capturedAt);assert.equal(result.connection,'backup');
+});
+test('standby live snapshots carry their actual provider and are checked with lightweight manifests',async()=>{
+ const updated={schemaVersion:1,capturedAt:'2026-12-08T10:00:00Z',revision:'fallback:new',operators:Array(10).fill({})};
+ const result=await latestSnapshot(null,{fetcher:async()=>Response.json(updated,{headers:{'X-ICT-Source':'github'}})});assert.equal(result.collection.provider,'github');
+});
+test('concurrent collection never exceeds its request pool and preserves operator order',async()=>{
+ let active=0,maximum=0;const result=await mapConcurrent([1,2,3,4,5,6],3,async n=>{active++;maximum=Math.max(maximum,active);await new Promise(r=>setTimeout(r,2));active--;return n*2});assert.deepEqual(result,[2,4,6,8,10,12]);assert.equal(maximum,3);
 });
 test('minute collection rejects mid-page metadata changes and never publishes incomplete operator rows',async()=>{
  const first={pages:2,total:2,testcases:[{_id:'a',tbest:2}],rows:[{team:{_id:'t'},rank:1,result:[]}]};
