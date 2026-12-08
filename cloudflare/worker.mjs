@@ -81,7 +81,11 @@ export default {
    return json({error:'Not found'},404);
   }catch(error){
    const name={'/api/status':'status.json','/api/latest':'latest.json','/api/archive':'archive.json'}[new URL(request.url).pathname];
-   if(name)try{const response=await fetch('https://raw.githubusercontent.com/hblgzsx/ict-competition-monitor/live/data/'+name+'?t='+Date.now(),{signal:AbortSignal.timeout(20000)});if(response.ok)return new Response(response.body,{headers:{...headers,'X-ICT-Source':'github','X-ICT-Fallback-Reason':'Realtime service unavailable'}})}catch{}
+   if(name)try{
+    const base='https://raw.githubusercontent.com/hblgzsx/ict-competition-monitor/',statusResponse=await fetch(base+'live/data/status.json?t='+Date.now(),{signal:AbortSignal.timeout(20000)});if(!statusResponse.ok)throw Error('备用清单读取失败');const manifest=await statusResponse.json();
+    if(name==='status.json')return json({...manifest,collection:{provider:'github',intervalSeconds:60}});
+    const ref=/^[a-f0-9]{40}$/.test(manifest.snapshotCommit??'')?manifest.snapshotCommit:'live',response=await fetch(base+ref+'/data/'+name+'?t='+Date.now(),{signal:AbortSignal.timeout(20000)});if(response.ok)return new Response(response.body,{headers:{...headers,'X-ICT-Source':'github','X-ICT-Fallback-Reason':'Realtime service unavailable'}})
+   }catch{}
    return json({error:error.message},503)
   }
  }

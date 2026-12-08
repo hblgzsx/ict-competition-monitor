@@ -15,7 +15,9 @@ while(Date.now()<stop&&Date.now()<deadline){
  try{
   const result=spawnSync(process.execPath,['scripts/collect.mjs'],{stdio:'inherit',timeout:240000});if(result.status!==0)throw Error('完整采集未成功，保留有效快照');
   for(const file of files)await copyFile('data/'+file,live+'/data/'+file);
-  git(['add','data']);git(['-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m','Publish complete standby minute snapshot']);git(['push','origin','HEAD:live']);
+  git(['add','data']);git(['-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m','Publish complete standby minute snapshot']);
+  const snapshotCommit=execFileSync('git',['-C',live,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),manifest=JSON.parse(await readFile(live+'/data/status.json'));manifest.snapshotCommit=snapshotCommit;await writeFile(live+'/data/status.json',JSON.stringify(manifest));
+  git(['add','data/status.json']);git(['-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m','Pin standby manifest to immutable snapshot']);git(['push','origin','HEAD:live']);
  }catch(error){console.error(error.message)}
  const wait=Math.max(0,60000-(Date.now()-start));if(Date.now()+wait>=stop)break;await new Promise(resolve=>setTimeout(resolve,wait));
 }
