@@ -1,0 +1,177 @@
+import { collectOperator, collectTotal } from "../../../cloudflare/sampler.mjs";
+import { mapConcurrent } from "../../../lib/concurrency.mjs";
+import operators from "../../../data/operators.json" with { type: "json" };
+
+const parts = ["total", ...operators.map(({id}) => id)];
+const deadline = Date.parse("2027-03-04T16:05:00Z");
+const routes = new Map([
+  ["/api/status", "status"], ["/api/latest", "latest"],
+  ["/api/archive", "archive"], ["/api/history", "history"],
+]);
+const headers = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Cache-Control": "no-store",
+};
+const reply = (value, status) => Response.json(value, { headers, status });
+const rankOrder = (a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity);
+
+function fullSnapshot(packet) {
+  const {parts: lookup, boards, times, delta, ...status} = packet;
+  const rows = (part) => Object.values(part.rows).sort(rankOrder);
+  return {
+    ...status,
+    schemaVersion: 1,
+    contest: lookup.total.metadata.contest,
+    total: rows(lookup.total),
+    operators: operators.map(({id}) => ({
+      ...lookup[id].metadata, capturedAt: times[id], rows: rows(lookup[id]),
+    })),
+  };
+}
+
+function publicResponse(value, request) {
+  const body = JSON.stringify(value);
+  if (body.length < 16384 || !request.headers.get("Accept-Encoding")?.includes("gzip")) {
+    return new Response(body, { headers: {...headers, "Content-Type": "application/json"} });
+  }
+  const compressed = new Blob([body]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Response(compressed, {headers: {
+    ...headers, "Content-Type": "application/json", "Content-Encoding": "gzip", Vary: "Accept-Encoding",
+  }});
+}
+
+function historyResponse(packet, first, load, request) {
+  const encoder = new TextEncoder();
+  let page = first;
+  let comma = "";
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(JSON.stringify(packet).slice(0,-1) + ',"submissions":{'));
+    },
+    async pull(controller) {
+      try {
+        if (!page) page = await load();
+        const members = JSON.stringify(page.submissions).slice(1,-1);
+        if (members) {
+          controller.enqueue(encoder.encode(comma + members));
+          comma = ",";
+        }
+        if (!page.cursor) {
+          controller.enqueue(encoder.encode("}}"));
+          controller.close();
+        }
+        page = null;
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+  });
+  const responseHeaders = {...headers, "Content-Type": "application/json", Vary: "Accept-Encoding"};
+  if (!request.headers.get("Accept-Encoding")?.includes("gzip")) return new Response(stream,{headers:responseHeaders});
+  return new Response(stream.pipeThrough(new CompressionStream("gzip")),{
+    headers:{...responseHeaders,"Content-Encoding":"gzip"},
+  });
+}
+
+export function serveMonitor({projectUrl, serviceKey, cronSecret, fetcher = fetch}) {
+  async function rpc(name, args) {
+    const auth = {apikey: serviceKey, "Content-Type": "application/json"};
+    if (!serviceKey.startsWith("sb_secret_")) auth.Authorization = "Bearer " + serviceKey;
+    const response = await fetcher(projectUrl + "/rest/v1/rpc/ict_monitor_" + name, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) {
+      const details = await response.json().catch(() => ({}));
+      const message = typeof details.message === "string" ? details.message.slice(0,180) : "";
+      console.error(JSON.stringify({kind:"ict-database-error", method:name, status:response.status, code:details.code, message}));
+      const error = Error("数据库请求 " + name + " HTTP " + response.status);
+      error.diagnostic = {code:details.code, message};
+      throw error;
+    }
+    return response.json();
+  }
+
+  async function sample() {
+    if (Date.now() > deadline) return reply({stopped: "contest-ended"});
+    const token = crypto.randomUUID();
+    if (!await rpc("lease", {p_token: token, p_acquire: true})) return reply({skipped: "previous-cycle-running"});
+    const cutoff = AbortSignal.timeout(52000);
+    const sourceFetch = (url, options) => fetcher(url, {...options, signal: AbortSignal.any([cutoff, options.signal])});
+    const startedAt = new Date().toISOString();
+    try {
+      const results = await mapConcurrent(parts, 4, async (id) => {
+        const meta = operators.find(operator => operator.id === id);
+        const parameters = {p_id: id, p_token: token};
+        try {
+          if (id === "total") {
+            const {capturedAt, contest, total} = await collectTotal({fetcher: sourceFetch});
+            if (new Set(total.map(row => row.id)).size !== total.length || total.some(row => !row.id)) {
+              throw Error("总榜队伍标识异常");
+            }
+            const rows = total.map(({id,name,score,rank,passCount,attemptCount,submissionCount}) => ({
+              id,name,score,rank,passCount,attemptCount,submissionCount,
+            }));
+            const saved = await rpc("ingest", {...parameters, p_at: capturedAt, p_metadata: {contest}, p_rows: rows, p_error: null});
+            return {id, ok: saved, rows: rows.length};
+          }
+          const {rows, capturedAt, ...metadata} = await collectOperator(meta, {fetcher: sourceFetch});
+          const saved = await rpc("ingest", {...parameters, p_at: capturedAt, p_metadata: metadata, p_rows: rows, p_error: null});
+          return {id, ok: saved, rows: rows.length};
+        } catch (error) {
+          const message = String(error.message).slice(0,300);
+          try {
+            await rpc("ingest", {...parameters, p_at: startedAt, p_metadata: null, p_rows: [], p_error: {at: new Date().toISOString(), message}});
+          } catch (writeError) {
+            console.error(writeError.message);
+          }
+          return {id, ok: false, error: message, diagnostic: error.diagnostic};
+        }
+      });
+      console.info(JSON.stringify({kind: "ict-supabase-sample", startedAt, results}));
+      return reply({startedAt, results}, results.every(result => result.ok) ? 200 : 503);
+    } finally {
+      try { await rpc("lease", {p_token: token, p_acquire: false}); }
+      catch (error) { console.error(error.message); }
+    }
+  }
+
+  return async function handle(request) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/^\/(?:functions\/v1\/)?ict-monitor(?=\/|$)/, "");
+    if (request.method === "OPTIONS") return new Response(null, {headers});
+    if (path === "/internal/sample" && request.method === "POST") {
+      if (!cronSecret || request.headers.get("Authorization") !== "Bearer " + cronSecret) return reply({error: "Unauthorized"}, 401);
+      try { return await sample(); }
+      catch (error) { return reply({error: error.message}, 503); }
+    }
+    if (request.method !== "GET" || !routes.has(path)) return reply({error: "Not found"}, 404);
+    try {
+      const mode = routes.get(path);
+      const since = mode === "latest" || mode === "history" ? url.searchParams.get("since") : null;
+      const history = mode === "archive" || mode === "history";
+      const readMode = mode === "archive" ? "archive-meta" : mode;
+      const packet = await rpc("read", {p_since: since, p_mode: readMode});
+      if (packet.boards !== parts.length) return reply({error: "榜单初始化中"}, 503);
+      if (history) {
+        let cursor = "";
+        const load = async () => {
+          const page = await rpc("history_page", {p_since:since,p_after:cursor});
+          cursor = page.cursor;
+          return page;
+        };
+        const first = await load();
+        return historyResponse(mode === "archive" ? fullSnapshot(packet) : packet, first, load, request);
+      }
+      if (mode === "latest" && !packet.delta) {
+        return publicResponse(fullSnapshot(packet), request);
+      }
+      return publicResponse(packet, request);
+    } catch (error) {
+      return reply({error: error.message}, 503);
+    }
+  };
+}

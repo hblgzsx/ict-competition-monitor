@@ -1,0 +1,4 @@
+project_id = "ict-competition-monitor"
+
+[functions.ict-monitor]
+verify_jwt = false

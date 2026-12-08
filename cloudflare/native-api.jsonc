@@ -2,7 +2,7 @@
  "$schema":"../../cann-ranking-monitor/node_modules/wrangler/config-schema.json",
  "name":"ict-d1-monitor","account_id":"54881318f42b2784dd12e2e7f6c3efa4",
  "main":"native-api.mjs","compatibility_date":"2026-12-01","compatibility_flags":["global_fetch_strictly_public"],"workers_dev":true,
- "triggers":{"crons":["* * * * *"]},"vars":{"PAUSED":"false","COLLECTOR_URL":"https://ict-d1-collector.cann-ranking-monitor.workers.dev"},
+ "triggers":{"crons":[]},"vars":{"PAUSED":"true","COLLECTOR_URL":"https://ict-d1-collector.cann-ranking-monitor.workers.dev"},
  "d1_databases":[{"binding":"DB","database_name":"ict-ranking-native","database_id":"b5da8348-8bd6-4bae-9d36-84df6d5ecfd8"}],
  "observability":{"enabled":true,"head_sampling_rate":1}
 }
