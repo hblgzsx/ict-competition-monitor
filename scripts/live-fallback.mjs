@@ -1,6 +1,7 @@
 import {readFile,writeFile,mkdir,copyFile} from 'node:fs/promises';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {needsRelay} from '../lib/relay.mjs';
+import {cloudEndpoint} from '../lib/live-source.mjs';
 const minutes=Number(process.env.DURATION_MINUTES??45);if(!Number.isInteger(minutes)||minutes<1||minutes>45)throw Error('单轮时长必须为1至45分钟');
 const live='.state/live',files=['archive.json','latest.json','status.json'],duration=minutes*60000,stop=Date.now()+duration,deadline=Date.parse('2027-03-04T16:05:00Z');
 let mainHealthy=false;
@@ -11,7 +12,7 @@ try{const remote=JSON.parse(await readFile(live+'/data/archive.json')),local=JSO
 while(Date.now()<stop&&Date.now()<deadline){
  const start=Date.now();
  try{
-  const r=await fetch('https://ict-minute-collector.cann-ranking-monitor.workers.dev/api/status',{signal:AbortSignal.timeout(15000)});
+  const r=await fetch(cloudEndpoint+'/api/status',{signal:AbortSignal.timeout(15000)});
   const status=r.ok?await r.json():null;
   if(r.ok&&r.headers.get('X-ICT-Source')!=='github'&&status?.capturedAt&&Date.now()-Date.parse(status.capturedAt)<180000){mainHealthy=true;console.log('Cloudflare sampler healthy; standby collector is idle.');break}
  }catch{}

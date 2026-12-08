@@ -1,0 +1,7 @@
+{
+ "$schema":"../../cann-ranking-monitor/node_modules/wrangler/config-schema.json",
+ "name":"ict-d1-collector","account_id":"54881318f42b2784dd12e2e7f6c3efa4",
+ "main":"native-collector.mjs","compatibility_date":"2026-12-01","workers_dev":false,
+ "d1_databases":[{"binding":"DB","database_name":"ict-ranking-native","database_id":"b5da8348-8bd6-4bae-9d36-84df6d5ecfd8"}],
+ "observability":{"enabled":true,"head_sampling_rate":1}
+}

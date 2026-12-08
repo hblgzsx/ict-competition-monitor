@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS native_head (id TEXT PRIMARY KEY,at TEXT NOT NULL,payload TEXT NOT NULL,error TEXT);
+CREATE TABLE IF NOT EXISTS native_page (operator TEXT NOT NULL,generation TEXT NOT NULL,page INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(operator,generation,page));
+CREATE TABLE IF NOT EXISTS native_submissions (key TEXT PRIMARY KEY,payload TEXT NOT NULL,first_at TEXT,last_at TEXT);
+CREATE TABLE IF NOT EXISTS native_events (key TEXT PRIMARY KEY,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS native_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL);
