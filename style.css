@@ -25,3 +25,89 @@
  #my-team{max-width:42%;display:grid;gap:2px;text-align:left;padding:5px 8px}
  #my-team span{font-size:12px}
 }
+
+/* Score and activity charts use text labels alongside the bars. */
+.nav-bar{
+  position:sticky;top:0;z-index:5;background:var(--bg);
+  padding:0 4px;
+}
+.hero{padding:30px 0 22px}
+.hero h1{margin:0 0 9px}
+.hero .intro{margin:0}
+.overview-charts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:18px;margin:24px 0}
+.overview-charts .card{margin:0;min-width:0}
+.insight-card .card-head{padding-bottom:12px}
+.chart-bars{display:grid;gap:4px;padding:0 20px 16px}
+.chart-bar-row{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(48px,1fr) minmax(48px,auto);
+  align-items:center;gap:12px;width:100%;min-width:0;text-align:left;border-color:transparent;
+  padding:6px 10px;border-radius:8px;background:transparent;
+}
+.chart-bar-row:hover,.chart-bar-row:focus-visible,.chart-bar-row.chart-own{background:var(--sub)}
+.chart-bar-row.chart-own .bar-label,.chart-bar-row.chart-own strong{color:var(--blue)}
+.chart-bar-row strong,.hour-value,.chart-totals strong{font-variant-numeric:tabular-nums}
+.chart-bar-row strong{text-align:right}
+.bar-label{overflow-wrap:anywhere;min-width:0}
+.bar-label small{color:var(--muted)}
+.bar-track{display:block;background:var(--line);height:7px;border-radius:8px;overflow:hidden}
+.bar-track i{display:block;height:100%;background:var(--blue);border-radius:8px;opacity:.7}
+.chart-own .bar-track i{opacity:1}
+.overview-operator-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:0 20px 16px}
+.overview-operator{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;text-align:left;background:var(--sub);padding:7px 9px;align-items:center}
+.overview-operator span{overflow-wrap:anywhere;font-size:12px}
+.overview-operator strong{color:var(--blue);font-size:12px}
+.overview-operator small{grid-column:1/-1}
+.chart-section{background:var(--sub);margin:16px 20px;border:1px solid var(--line);border-radius:12px}
+.chart-section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 16px 10px}
+.chart-section-head h3{margin:0 0 5px}
+.chart-section .chart-bars{padding:0 10px 10px}
+.gap-row .bar-label small{display:block;margin-top:3px}
+.chart-empty{color:var(--muted);margin:12px 8px}
+.chart-totals{font-size:12px;color:var(--muted)}
+.chart-totals strong{color:var(--text);font-size:19px}
+.hour-grid{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:4px;padding:0 14px 12px}
+.hour-bin{
+  min-width:0;padding:4px 1px;display:grid;grid-template-rows:16px 62px 17px;gap:3px;
+  justify-items:center;border-color:transparent;background:transparent;border-radius:6px;font-size:11px;
+}
+.hour-bin:hover,.hour-bin:focus-visible,.hour-bin[aria-pressed=true]{background:var(--panel);border-color:var(--blue)}
+.hour-track{width:min(100%,24px);height:100%;display:flex;align-items:end;border-radius:5px;background:var(--line)}
+.hour-track i{width:100%;background:var(--blue);border-radius:5px;opacity:.75}
+.hour-bin[aria-pressed=true] .hour-track i{opacity:1}
+.hour-label{color:var(--muted);font-size:10px;white-space:nowrap}
+.activity-details,.activity-filter{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-top:1px solid var(--line)}
+.activity-details small{display:block;margin-top:4px}
+.activity-details button,.activity-filter button{padding:5px 9px;font-size:12px}
+.activity-filter{margin:0 20px;background:var(--sub);border-radius:8px;border:1px solid var(--line);font-size:12px}
+.activity-teams{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 16px 13px}
+.activity-teams button{display:flex;gap:7px;align-items:center;max-width:100%;padding:5px 8px;font-size:12px}
+.activity-teams button span{overflow-wrap:anywhere}
+.activity-teams button strong{color:var(--blue)}
+.activity-teams button[aria-pressed=true]{border-color:var(--blue)}
+.filters input[type=checkbox]{min-width:0}
+.filters input[type=search],.filters select{max-width:100%}
+@media(max-width:900px){
+  .overview-charts{grid-template-columns:minmax(0,1fr)}
+  .hour-grid{grid-template-columns:repeat(12,minmax(0,1fr));row-gap:8px}
+}
+@media(max-width:650px){
+  .hero{padding:20px 0 14px}
+  .hero .sync{margin-top:14px}
+  .nav-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding-inline:0}
+  .nav-bar nav{order:2;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
+  .nav-bar nav a{padding:10px 0;text-align:center;font-size:12px}
+  .nav-bar #my-team{justify-self:end;max-width:100%;display:flex;gap:7px;margin-top:4px}
+  .metrics{margin:14px 0;gap:8px}
+  .metric{padding:12px}
+  .metric strong{margin:7px 0;font-size:22px}
+  #overall-ranking{scroll-margin-top:90px}
+  .overview-charts{gap:12px}
+  .chart-section{margin:12px}
+  .chart-bars,.overview-operator-grid{padding-inline:12px}
+  .chart-bar-row{gap:7px;padding-inline:6px;grid-template-columns:minmax(0,1.65fr) minmax(34px,1fr) minmax(42px,auto)}
+  .hour-grid{gap:3px;padding-inline:8px}
+  .hour-bin{grid-template-rows:14px 42px 14px;font-size:10px}
+}
+.chart-actions{padding:0 20px 14px}
+.chart-actions .tools button{padding:5px 8px;font-size:12px}
+@media(min-width:651px){#overall-ranking{scroll-margin-top:66px}}
