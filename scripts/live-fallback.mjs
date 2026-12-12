@@ -14,7 +14,7 @@ const token=process.env.ICT_STANDBY_TOKEN;
 if(!token)throw Error('缺少备用采集配置');
 const stop=Date.now()+minutes*60000;
 const deadline=Date.parse('2027-03-04T16:05:00Z');
-let mainHealthy=false;
+
 
 async function standby(body){
   const response=await fetch(cloudEndpoint+'/internal/standby',{
@@ -35,24 +35,27 @@ async function collect(){
   return gzipSync(JSON.stringify({capturedAt,contest,total:rows,operators:boards}));
 }
 
+async function checkOnce(){
+  const state=await standby();
+  if(state.stopped||!state.needed){
+    console.log('Primary collector is current. Standby idle.');
+    return;
+  }
+  const body=await collect();
+  let result=await standby(body);
+  for(let attempt=0;result.busy&&attempt<6;attempt++){
+    await wait(5000);
+    result=await standby(body);
+  }
+  if(result.needed===false)return;
+  if(result.busy)throw Error('Primary collector still holds the writer lease');
+  console.log(new Date().toISOString(),'Standby boards saved:',result.saved,'of 11');
+}
+
 while(Date.now()<stop&&Date.now()<deadline){
   const start=Date.now();
   try{
-    const state=await standby();
-    if(!state.needed){
-      mainHealthy=true;
-      console.log('Primary collector is current. Standby idle.');
-      break;
-    }
-    const body=await collect();
-    let result=await standby(body);
-    for(let attempt=0;result.busy&&attempt<6;attempt++){
-      await wait(5000);
-      result=await standby(body);
-    }
-    if(result.needed===false){mainHealthy=true;break}
-    if(result.busy)throw Error('Primary collector still holds the writer lease');
-    console.log(new Date().toISOString(),'Standby boards saved:',result.saved,'of 11');
+    await checkOnce();
   }catch(error){
     console.error(new Date().toISOString(),error.message);
   }
@@ -61,5 +64,5 @@ while(Date.now()<stop&&Date.now()<deadline){
   await wait(delay);
 }
 if(process.env.GITHUB_OUTPUT){
-  await appendFile(process.env.GITHUB_OUTPUT,'relay='+needsRelay({mainHealthy,deadline})+'\n');
+  await appendFile(process.env.GITHUB_OUTPUT,'relay='+needsRelay({deadline})+'\n');
 }
