@@ -1,5 +1,5 @@
 import {cacheBoard,readBoard} from './lib/board-cache.mjs';
-import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261212-fast';
+import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261212-quick';
 import {pageWindow,pageSizes} from './lib/pagination.mjs';
 import {number,valid,publicRows,csv} from './lib/model.mjs';
 import {compareRanking,meetsChangeFilter,rankingTarget,rivalCircle,rankBand} from './lib/ranking-insights.mjs?v=20261209-ranking';
@@ -231,7 +231,7 @@ const baselineCache=new Map();
 function comparisonFor(board,capturedAt){
   const key=JSON.stringify([board,capturedAt,rankPeriod]);
   let comparison=baselineCache.get(key);
-  if(!comparison&&capturedAt&&data.connection!=='cached'){
+  if(!comparison&&capturedAt&&data.connection!=='cached'&&data.collection?.provider!=='github'){
     comparison={state:'loading',key};
     baselineCache.set(key,comparison);
     if(baselineCache.size>24)baselineCache.delete(baselineCache.keys().next().value);
@@ -694,16 +694,16 @@ async function refresh(){
   busy=true;
   $('#refresh').disabled=true;
   try{
-    const next=await latestSnapshot(data,{onPreview:preview=>{
+    const next=await latestSnapshot(data,{publishedAt,onPreview:preview=>{
       if(!data){data=preview;render()}
     }});
     const changed=!data||next.revision!==data.revision||next.capturedAt!==data.capturedAt;
     const wasCached=data?.connection==='cached';
     data=next;
     if(changed||wasCached||archive?.offline){
-      if(!next.historyRevision)archive=null;
+      if(!next.historyRevision&&changed)archive=null;
       render();
-      if(changed&&next.connection==='live'){
+      if(changed||wasCached&&next.connection==='backup'){
         const store=()=>{if(next===data)cacheBoard(next)};
         if(globalThis.requestIdleCallback)requestIdleCallback(store,{timeout:2000});
         else setTimeout(store,100);
@@ -902,8 +902,9 @@ document.addEventListener('click',e=>{if(e.target.id==='clear-compare'){compare.
   render();
   window.scrollTo(0,0);
 });setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+const publishedAt=document.querySelector('meta[name="snapshot-time"]')?.content;
 const initial=await Promise.race([readBoard(),new Promise(resolve=>setTimeout(resolve,350))]);
-if(initial&&!data){data=initial;render()}
+if(initial&&!data&&!(Date.parse(initial.boardTimes?.total??initial.capturedAt)<Date.parse(publishedAt))){data=initial;render()}
 await refresh();
 
 

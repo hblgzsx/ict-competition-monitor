@@ -38,3 +38,14 @@ test('minute collection rejects mid-page metadata changes and never publishes in
  await assert.rejects(collectOperator({id:'op'},{fetcher:async()=>Response.json({...first,pages:1})}),/分页不完整/);
  assert.equal(nextDelay(0),60000);assert.equal(nextDelay(2),240000);assert.equal(nextDelay(1,300),300000);
 });
+
+test('a stale but successful live response cannot replace newer published or cached standings',async()=>{
+  const current={schemaVersion:1,operators:Array(10).fill({}),capturedAt:'2026-12-12T06:25:00Z',revision:'new'};
+  const stale={...current,capturedAt:'2026-12-12T06:21:00Z',revision:'old'};
+  const fetcher=async url=>Response.json(url.startsWith(cloudEndpoint)?stale:current);
+  const first=await latestSnapshot(null,{fetcher,publishedAt:current.capturedAt});
+  assert.equal(first.revision,'new');
+  assert.equal(first.connection,'backup');
+  const again=await latestSnapshot(first,{fetcher});
+  assert.equal(again.revision,'new');
+});

@@ -31,7 +31,8 @@ for(const path of modules){
 }
 const hints=[...modules].map(url=>`<link rel="modulepreload" href="${url}">`).join('\n');
 const origin=new URL(supabaseEndpoint).origin;
-const head=`<link rel="preconnect" href="${origin}" crossorigin>
+const head=`<meta name="snapshot-time" content="${new Date(boardTimes?.total??capturedAt).toISOString()}">
+  <link rel="preconnect" href="${origin}" crossorigin>
   ${hints}
   <style>${css}</style>`;
 const page=template
