@@ -622,3 +622,21 @@ tbody tr:hover{background:color-mix(in srgb,var(--blue) 4%,var(--panel))}
 }
 
 .stat-picker select{max-width:none}
+
+.race-settings,.race-info,.race-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+.race-settings{padding:0 20px 14px;color:var(--muted)}
+.race-info{background:var(--sub);border-radius:8px;padding:11px 14px}
+.race-info b{color:var(--blue);font-variant-numeric:tabular-nums}
+.race-info em{color:var(--red);font-style:normal}
+.race-info span+span{margin-left:auto;color:var(--muted)}
+#race-body{padding:0 20px 18px}
+.race-chart{height:222px;margin-block:7px}
+.race-controls input{min-width:70px;flex:1;padding:0;accent-color:var(--blue);cursor:pointer}
+#race-play{color:var(--panel);background:var(--blue);border-color:transparent}
+.race-hint{display:block;margin-top:10px;line-height:1.65}
+@media(max-width:600px){
+  #race-body,.race-settings{padding-inline:12px}
+  .race-settings,.race-info,.race-controls{gap:8px;font-size:12px}
+  .race-settings select,.race button{padding:7px;font-size:12px}
+  .race-controls input{flex-basis:100%;order:-1}
+}

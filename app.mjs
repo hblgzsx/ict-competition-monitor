@@ -1,4 +1,4 @@
-import {statistics} from './lib/statistics.mjs';
+import {statistics} from './lib/statistics.mjs?v=race1';
 import {cleanCharts} from './lib/charts.mjs';
 import {scoreDrops} from './lib/score-drops.mjs';
 import {mountTotalTrend} from './lib/total-trend.mjs?v=20261212-analysis';

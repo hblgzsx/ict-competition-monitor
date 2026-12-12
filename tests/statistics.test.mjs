@@ -23,3 +23,11 @@ test('transient 503 is retried once before falling back to Pages',async()=>{
   assert.equal(calls,2);
   assert.equal(snapshot.connection,'live');
 });
+
+import {raceChanges,raceTeams} from '../lib/replay.mjs';
+test('race follows distinct peers and excludes gaps from rank changes',()=>{
+  const teams=Array.from({length:20},(_,i)=>({rank:i+1,id:i+1}));
+  assert.deepEqual(raceTeams(teams,teams[8],teams[9],10).map(t=>t.rank),[9,10,11,8,12]);
+  const sample=(at,rank)=>({at,teams:[[rank,500]]});
+  assert.deepEqual(raceChanges([sample(0,5),sample(60000,3),sample(960000,8),sample(1020000,8)]),[1]);
+});
