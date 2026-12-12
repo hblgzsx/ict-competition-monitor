@@ -5,7 +5,7 @@ import {number,valid,publicRows,csv} from './lib/model.mjs';
 import {compareRanking,meetsChangeFilter,rankingTarget,rivalCircle,rankBand} from './lib/ranking-insights.mjs?v=20261209-ranking';
 import {scorePoints} from './lib/score-trend.mjs?v=20261209-trends';
 import {timeChart} from './lib/time-chart.mjs?v=20261209-trends';
-import {activeTeams,submissionActivity,teamCaseGaps,topScores} from './lib/race-insights.mjs?v=20261209-charts';
+import {activeTeams,submissionActivity,submissionCounts,submissionName,teamCaseGaps,topScores} from './lib/race-insights.mjs?v=20261212-counts';
 const dateFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium',hourCycle:'h23'});
 const $=s=>document.querySelector(s),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),fmt=x=>number(x)?x.toFixed(2):'—',time=x=>valid(x)?x>=1000?(x/1000).toFixed(2)+' ms':x.toFixed(2)+' μs':'未公开',date=value=>{
   const at=typeof value==='number'?value:Date.parse(value);
@@ -18,6 +18,7 @@ let myTeam=saved('my-team',null);
 let rankPeriod=saved('rank-period','previous'),rankFilter='all';
 const targetRanks=saved('rank-goals',{}),openRankPanels=new Set();
 let savedRivals=saved('rank-rivals',[]),pickerMode='mine';
+let recordMode='records',recordPerson=null,countOrder='count';
 let activityHour=null,activityTeam='',recordOperator='',recordStatus='';
 let pendingCase='';
 let trendOperator='',trendPeriod='all',trendPassed=false,trendSubmission='';
@@ -559,6 +560,43 @@ function submissionIndex(){
   return indexedArchive;
 }
 
+function submissionTable(rows,mode,now){
+  if(mode==='records'){
+    const heads=['提交时间（北京时间）','队伍','算子','提交人','提交 ID','状态',{label:'最近观测官方分',num:true}];
+    lastExport={name:'已采集提交记录',headers:heads.map(h=>h.label??h),
+      getRows:()=>rows.map(row=>[date(row.submittedAt),row.name,row.operator,row.submitter,row.displayId??row.submissionId,row.status,row.score])};
+    return pagination(rows,slice=>table(heads,slice.map(row=>`<tr><td>${date(row.submittedAt)}<small>首次采集 ${date(row.firstObservedAt)}</small></td>
+      <td class="name">${teamCell(row)}</td><td>${esc(row.operator)}</td><td>${esc(submissionName(row)||'未记录')}</td>
+      <td><button class="link mono" data-submission="${esc(row.submissionId)}" data-operator="${esc(row.operatorId)}">${esc(row.displayId??row.submissionId)}</button></td>
+      <td>${badge(row.status)}</td><td class="num score">${fmt(row.score)}</td></tr>`)));
+  }
+  const personal=mode==='people';
+  const groups=submissionCounts(rows,personal,now);
+  const official=new Map(data.total.map(team=>[team.id,team.submissionCount]));
+  if(countOrder==='today')groups.sort((a,b)=>b.today-a.today);
+  if(countOrder==='official'&&!personal)groups.sort((a,b)=>(official.get(b.id)??-1)-(official.get(a.id)??-1));
+  const numeric=label=>({label,num:true});
+  const heads=['队伍',personal?'提交人':numeric('提交人数'),numeric('已采集提交'),numeric('今日提交'),
+    numeric('通过次数'),numeric('涉及算子'),...(personal?[]:[numeric('官方累计提交')]),'最近提交（北京时间）'];
+  lastExport={name:personal?'个人提交统计':'队伍提交统计',headers:['队伍 ID',...heads.map(h=>h.label??h)],
+    getRows:()=>groups.map(item=>[item.id,item.name,personal?item.person||'未记录':item.members.size,
+      item.count,item.today,item.passed,item.operators.size,...(personal?[]:[official.get(item.id)]),date(item.latest)])};
+  const result=pagination(groups,slice=>table(heads,slice.map(item=>{
+    const target=`data-record-team="${esc(item.id)}"`;
+    const detail=personal?`${target} data-record-person="${esc(item.person)}"`:target;
+    return `<tr class="${item.id===myTeam?.id?'pinned mine':''}">
+      <td class="name"><button class="link" ${target} data-members title="查看队内个人统计">${esc(item.name)}</button></td>
+      ${personal?`<td><button class="link" ${detail}>${esc(item.person||'未记录')}</button></td>`
+        :`<td class="num"><button class="link" ${target} data-members>${item.members.size} 人</button></td>`}
+      <td class="num"><button class="count-link" ${detail} title="查看提交明细">${item.count}</button></td>
+      <td class="num">${item.today}</td><td class="num">${item.passed}</td><td class="num">${item.operators.size}</td>
+      ${personal?'':`<td class="num">${official.get(item.id)??'—'}</td>`}
+      <td>${date(item.latest)}</td></tr>`;
+  })));
+  const note=personal?'个人按队伍和提交昵称统计，同队同名合并。':'点击队名查看队内成员。官方累计取自总榜，始终显示全赛程次数。';
+  return `<div class="count-report"><p>${note} 点击蓝色次数查看明细，今日按北京时间计算。</p>${result}</div>`;
+}
+
 function submissionsView(){
   if(archive&&data.historyRevision&&archive.historyRevision!==data.historyRevision&&!archivePromise){
     loadArchive().then(value=>{if(view==='submissions'){if(value.historyRevision===data.historyRevision)render();else freshness()}}).catch(()=>{});
@@ -567,16 +605,28 @@ function submissionsView(){
     loadArchive().then(()=>{if(view==='submissions')render()}).catch(error=>$('#notice').textContent=error.message);
     return '<div class="empty">正在读取历史账本…</div>';
   }
-  const {rows:all,statuses}=submissionIndex();
-  const matching=filtered(all.filter(row=>!recordOperator||row.operatorId===recordOperator),recordStatus);
-  const hours=submissionActivity(matching,Date.now());
+  const {rows:all,statuses,teams}=submissionIndex();
+  const now=Date.now();
+  const matching=filtered(recordOperator?all.filter(row=>row.operatorId===recordOperator):all,recordStatus);
+  const hours=submissionActivity(matching,now);
   const selected=hours.find(hour=>hour.start===activityHour);
   if(!selected)activityHour=null;
-  const recent=selected?selected.rows:hours.flatMap(hour=>hour.rows);
-  const rows=(selected?selected.rows:matching).filter(row=>!activityTeam||row.id===activityTeam);
-  const heads=['提交时间（北京时间）','队伍','算子','提交人','提交 ID','状态',{label:'最近观测官方分',num:true}];
-  lastExport={name:'已采集提交记录',headers:heads.map(h=>h.label??h),
-    getRows:()=>rows.map(row=>[date(row.submittedAt),row.name,row.operator,row.submitter,row.displayId??row.submissionId,row.status,row.score])};
+  const scoped=selected?selected.rows:matching;
+  const rows=scoped.filter(row=>(!activityTeam||row.id===activityTeam)&&
+    (recordPerson===null||submissionName(row)===recordPerson));
+  const modes=[['records','提交明细'],['teams','队伍统计'],['people','个人统计']];
+  const tabs=modes.map(([mode,label])=>`<button data-record-mode="${mode}" aria-pressed="${recordMode===mode}">${label}</button>`).join('');
+  const orders=[['count','已采集提交'],['today','今日提交']];
+  if(recordMode==='teams')orders.push(['official','官方累计提交']);
+  const orderSelect=recordMode==='records'?'':`<label>排序 <select id="count-order">
+    ${orders.map(([value,label])=>`<option value="${value}" ${countOrder===value?'selected':''}>${label}</option>`).join('')}
+  </select></label>`;
+  const filterChips=[];
+  if(selected)filterChips.push(`<button data-clear-hour>${hourLabel(activityHour)} 起 1 小时 ×</button>`);
+  if(activityTeam)filterChips.push(`<button data-clear-activity-team>队伍 · ${esc(teams.get(activityTeam)?.[0]?.name??activityTeam)} ×</button>`);
+  if(recordPerson!==null)filterChips.push(`<button data-clear-person>提交人 · ${esc(recordPerson||'未记录')} ×</button>`);
+  const showActivity=recordMode==='records'&&!activityTeam;
+  const chart=showActivity?submissionChart(hours,activityHour,selected?selected.rows:hours.flatMap(hour=>hour.rows)):'';
   const operatorFilter=`<select id="record-operator" aria-label="按算子筛选">
     <option value="">全部算子</option>${data.operators.map(operator=>`<option value="${esc(operator.id)}" ${operator.id===recordOperator?'selected':''}>${esc(operator.title)}</option>`).join('')}</select>`;
   const statusFilter=`<select id="record-status" aria-label="按提交状态筛选">
@@ -585,13 +635,13 @@ function submissionsView(){
   return `<div class="card"><div class="card-head"><div><h2>已采集提交记录</h2>
     <small>${all.length.toLocaleString('zh-CN')} 条 · 自 ${date(archive.startedAt)} 开始</small></div>${buttons()}</div>
     ${filters(operatorFilter+statusFilter)}
-    ${submissionChart(hours,activityHour,recent)}
-    ${activityTeam?`<div class="activity-filter"><span>队伍筛选 · ${esc(all.find(row=>row.id===activityTeam)?.name??activityTeam)}</span><button data-clear-activity-team>清除</button></div>`:''}
-    ${pagination(rows,slice=>table(heads,slice.map(row=>`<tr><td>${date(row.submittedAt)}<small>首次采集 ${date(row.firstObservedAt)}</small></td>
-      <td class="name">${teamCell(row)}</td><td>${esc(row.operator)}</td><td>${esc(row.submitter)}</td>
-      <td><button class="link mono" data-submission="${esc(row.submissionId)}" data-operator="${esc(row.operatorId)}">${esc(row.displayId??row.submissionId)}</button></td>
-      <td>${badge(row.status)}</td><td class="num score">${fmt(row.score)}</td></tr>`)))}
-    <div class="note">统计按官方提交时间分组。同一提交 ID 的评测更新合并为一条。表格和 CSV 使用当前筛选条件。</div></div>`;
+    <div class="record-bar">
+      <div class="view-switch" role="group" aria-label="提交统计视图">${tabs}</div>
+      <div class="record-scope">${filterChips.join('')}${orderSelect}<span>${selected?'所选小时':'全部时段'} · ${rows.length.toLocaleString('zh-CN')} 条提交</span></div>
+    </div>
+    ${chart}
+    ${submissionTable(rows,recordMode,now)}
+    <div class="note">已采集提交按筛选范围内的提交 ID 去重，同一提交的评测更新只计一次。CSV 导出全部匹配结果。</div></div>`;
 }
 function tbestView(){
   if(archive&&data.historyRevision&&archive.historyRevision!==data.historyRevision&&!archivePromise){
@@ -726,6 +776,22 @@ function download(content,type,filename){const url=URL.createObjectURL(new Blob(
 async function image(target,copy=false){const {toBlob}=await import('./lib/html-to-image.mjs');const buttons=target.querySelectorAll('button');try{const blob=await toBlob(target,{pixelRatio:1.5,backgroundColor:getComputedStyle(document.documentElement).getPropertyValue('--panel').trim(),filter:n=>!n.matches?.('.tools,.filters,.pager')});if(!blob)throw Error('生成失败');if(copy&&navigator.clipboard?.write&&globalThis.ClipboardItem){await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);alert('图片已复制')}else download(blob,'image/png','ICT-'+view+'.png')}catch(e){alert('图片导出失败：'+e.message)}}
 
 function handleChartAction(button){
+  if(button.dataset.recordMode||button.dataset.recordTeam||button.hasAttribute('data-clear-person')){
+    if(button.dataset.recordMode){
+      recordMode=button.dataset.recordMode;
+      if(recordMode!=='records')recordPerson=null;
+      if(recordMode==='teams')activityTeam='';
+    }else if(button.dataset.recordTeam){
+      activityTeam=button.dataset.recordTeam;
+      recordPerson=button.dataset.recordPerson??null;
+      recordMode=button.hasAttribute('data-members')?'people':'records';
+    }else recordPerson=null;
+    if(recordMode==='people'&&countOrder==='official')countOrder='count';
+    page=0;
+    render();
+    if(!button.dataset.recordMode)$('.record-bar')?.scrollIntoView({block:'nearest'});
+    return true;
+  }
   if(button.dataset.point){
     caseId=caseId===button.dataset.point?'':button.dataset.point;
     page=0;
@@ -790,6 +856,7 @@ function handleChartAction(button){
   if(hour===undefined&&!team&&!clearHour&&!clearTeam)return false;
   if(hour!==undefined)activityHour=activityHour===Number(hour)?null:Number(hour);
   if(clearHour)activityHour=null;
+  if(team||clearTeam)recordPerson=null;
   if(team)activityTeam=activityTeam===team?'':team;
   if(clearTeam)activityTeam='';
   page=0;
@@ -890,7 +957,7 @@ document.addEventListener('submit',event=>{
   render();
 });
 
-document.addEventListener('change',e=>{if(!e.target.closest('#content'))return;const id=e.target.id,v=e.target.value;if(e.target.matches('[data-page-size]')){pageSize=Number(v);save('page-size',pageSize);page=0;render();return}if(e.target.matches('[data-page-index]')){movePage(Number(v),e.target);return}page=0;if(id==='only-favorite')favoriteOnly=e.target.checked;else if(id==='operator'){opId=v;caseId='';status=''}else if(id==='rank-period'||id==='rank-filter'){if(id==='rank-period'){rankPeriod=v;save('rank-period',v)}else rankFilter=v;render();return}else if(id==='record-operator')recordOperator=v;else if(id==='record-status')recordStatus=v;else if(id==='status')status=v;else if(id==='case-rank'||id==='tbest-case')caseId=v;else if(id==='team')teamId=v;else if(id==='trend-operator'||id==='trend-period'||id==='trend-passed'){if(id==='trend-operator')trendOperator=v;else if(id==='trend-period')trendPeriod=v;else trendPassed=e.target.checked;trendSubmission='';render();document.getElementById(id)?.focus({preventScroll:true});return}else if(id==='compare'){if(v&&compare.size<4)compare.add(v)}else return;render()});
+document.addEventListener('change',e=>{if(!e.target.closest('#content'))return;const id=e.target.id,v=e.target.value;if(e.target.matches('[data-page-size]')){pageSize=Number(v);save('page-size',pageSize);page=0;render();return}if(e.target.matches('[data-page-index]')){movePage(Number(v),e.target);return}page=0;if(id==='only-favorite')favoriteOnly=e.target.checked;else if(id==='operator'){opId=v;caseId='';status=''}else if(id==='rank-period'||id==='rank-filter'){if(id==='rank-period'){rankPeriod=v;save('rank-period',v)}else rankFilter=v;render();return}else if(id==='count-order')countOrder=v;else if(id==='record-operator')recordOperator=v;else if(id==='record-status')recordStatus=v;else if(id==='status')status=v;else if(id==='case-rank'||id==='tbest-case')caseId=v;else if(id==='team')teamId=v;else if(id==='trend-operator'||id==='trend-period'||id==='trend-passed'){if(id==='trend-operator')trendOperator=v;else if(id==='trend-period')trendPeriod=v;else trendPassed=e.target.checked;trendSubmission='';render();document.getElementById(id)?.focus({preventScroll:true});return}else if(id==='compare'){if(v&&compare.size<4)compare.add(v)}else return;render()});
 document.addEventListener('click',e=>{if(e.target.id==='clear-compare'){compare.clear();render()}});$('#close-detail').onclick=()=>$('#detail').close();$('#theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;save('theme',t);if(view==='teams'||view==='tbest')render()};$('#refresh').onclick=refresh;window.addEventListener('hashchange',()=>{
   clearTimeout(searchTimer);
   composingSearch=null;
