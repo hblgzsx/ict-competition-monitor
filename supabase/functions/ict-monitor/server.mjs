@@ -5,6 +5,7 @@ import operators from "../../../data/operators.json" with { type: "json" };
 const parts = ["total", ...operators.map(({id}) => id)];
 const deadline = Date.parse("2027-03-04T16:05:00Z");
 const routes = new Map([
+  ["/api/total-trend", "total-trend"],
   ["/api/status", "status"], ["/api/latest", "latest"],
   ["/api/archive", "archive"], ["/api/history", "history"], ["/api/rank-baseline", "rank-baseline"],
 ]);
@@ -212,6 +213,20 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
     if (request.method !== "GET" || !routes.has(path)) return reply({error: "Not found"}, 404);
     try {
       const mode = routes.get(path);
+      if (mode === "total-trend") {
+        const teams = url.searchParams.getAll("team");
+        const target = Number(url.searchParams.get("target"));
+        const since = url.searchParams.get("since");
+        if (!teams.length || teams.length > 5 || teams.some(id => !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) ||
+            !Number.isInteger(target) || target < 1 || target > 100000 ||
+            (since !== null && !Number.isFinite(Date.parse(since)))) {
+          return reply({error:"Invalid total trend parameters"},400);
+        }
+        const samples = await rpc("total_trend", {
+          p_teams:teams, p_target:target, p_since:since,
+        });
+        return publicResponse({samples},request);
+      }
       if (mode === "rank-baseline") {
         const board = url.searchParams.get("board"), period = url.searchParams.get("period");
         const at = Date.parse(url.searchParams.get("at"));
