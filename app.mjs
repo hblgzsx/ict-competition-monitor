@@ -710,7 +710,10 @@ async function refresh(){
       }
     }else freshness();
   }catch(error){
-    if(!data)$('#content').innerHTML='<div class="empty">读取榜单失败，请点击刷新重试。</div>';
+    if(!data){
+      $('#freshness').textContent='同步失败';
+      if(!$('.preview'))$('#content').innerHTML='<div class="empty">读取榜单失败，请点击刷新重试。</div>';
+    }
     $('#notice').textContent='更新失败 · '+error.message;
     $('#notice').classList.add('warning');
   }finally{

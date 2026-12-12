@@ -32,7 +32,8 @@ jobs:
       - name: Assemble website
         run: |
           mkdir -p _site/lib _site/data
-          cp index.html style.css app.mjs _site/
+          cp style.css app.mjs _site/
+          node scripts/build-home.mjs
           cp lib/* _site/lib/
           cp data/latest.json data/archive.json data/status.json _site/data/
           touch _site/.nojekyll

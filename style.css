@@ -441,6 +441,10 @@ tbody tr:hover{background:color-mix(in srgb,var(--blue) 4%,var(--panel))}
 }
 
 .pager{scroll-margin-top:108px}
+.preview ol{margin:0;padding:0;list-style:none}
+.preview li{display:grid;align-items:center;grid-template-columns:36px 1fr auto;gap:12px;padding:12px 20px;border-top:1px solid var(--line)}
+.preview li span{overflow-wrap:anywhere;font-weight:550}
+.preview strong{color:var(--blue)}
 .references{padding:14px 20px;border-bottom:1px solid var(--line)}
 .references h3{font-size:13px;margin:0 0 8px}
 .references>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px}
