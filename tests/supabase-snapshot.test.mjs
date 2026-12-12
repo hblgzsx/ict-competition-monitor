@@ -2,6 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyBoardChanges,applyHistoryChanges} from '../lib/supabase-snapshot.mjs';
 import {serveMonitor} from '../supabase/functions/ict-monitor/server.mjs';
+import {gzipSync} from 'node:zlib';
+import operators from '../data/operators.json' with {type:'json'};
+
+test('standby accepts only authorized complete samples, using live history writes and the shared lease',async()=>{
+  const writes=[],leases=[];
+  const handle=serveMonitor({projectUrl:'https://test.invalid',serviceKey:'service',standbyToken:'relay',
+    fetcher:async (url,options)=>{
+      const args=JSON.parse(options.body);
+      if(url.endsWith('standby_state'))return Response.json({needed:true});
+      if(url.endsWith('lease'))leases.push(args);
+      if(url.endsWith('ingest'))writes.push(args);
+      return Response.json(true);
+    }});
+  const send=(data,token='relay')=>handle(new Request('https://test.invalid/ict-monitor/internal/standby',{
+    method:'POST',headers:{Authorization:'Bearer '+token},body:gzipSync(JSON.stringify(data)),
+  }));
+  const capturedAt=new Date().toISOString(),total=[{id:'t',score:10}];
+  const input={capturedAt,total,operators:operators.map(meta=>({...meta,capturedAt,cases:[{}],rows:total}))};
+  assert.equal((await send(input,'invalid')).status,401);
+  assert.equal((await send({...input,operators:[]})).status,400);
+  assert.equal((await send({...input,capturedAt:'2000-01-01'})).status,400);
+  assert.equal(leases.length,0);
+  assert.equal((await (await send(input)).json()).saved,11);
+  assert.deepEqual(leases.map(entry=>entry.p_acquire),[true,false]);
+  assert.ok(writes.every(entry=>entry.p_metadata.standby==='github'&&entry.p_token===leases[0].p_token));
+});
 
 test('incremental ranking updates preserve untouched parts and remove teams no longer ranked',()=>{
   const previous={contest:{title:'ICT'},total:[{id:'gone',rank:1},{id:'keep',rank:2}],operators:[{id:'op',rows:[{id:'team',rank:1}]}]};

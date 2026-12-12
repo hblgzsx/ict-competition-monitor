@@ -9,7 +9,7 @@ on:
         default: '45'
         required: false
 permissions:
-  contents: write
+  contents: read
   actions: write
 concurrency:
   group: ict-live-fallback
@@ -20,20 +20,24 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
         with:
-          ref: live
-          path: .state/live
-          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            lib
+            cloudflare
+            data/operators.json
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - id: sample
         run: node scripts/live-fallback.mjs
         env:
+          ICT_STANDBY_TOKEN: ${{ secrets.ICT_STANDBY_TOKEN }}
           DURATION_MINUTES: ${{ inputs.duration_minutes || '45' }}
       - name: Hand off to the next collector run
-        if: always() && !cancelled() && steps.sample.outputs.relay != 'false'
+        if: always() && !cancelled() && steps.sample.outputs.relay == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

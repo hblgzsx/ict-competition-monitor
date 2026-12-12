@@ -75,7 +75,7 @@ function historyResponse(packet, first, load, request) {
   });
 }
 
-export function serveMonitor({projectUrl, serviceKey, cronSecret, fetcher = fetch}) {
+export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, fetcher = fetch}) {
   async function rpc(name, args) {
     const auth = {apikey: serviceKey, "Content-Type": "application/json"};
     if (!serviceKey.startsWith("sb_secret_")) auth.Authorization = "Bearer " + serviceKey;
@@ -96,8 +96,61 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, fetcher = fetc
     return response.json();
   }
 
+  async function acceptStandby(request) {
+    if (Date.now() > deadline) return reply({stopped:true});
+    const state = await rpc("standby_state", {});
+    if (request.method === "GET" || !state.needed) return reply(state);
+    const input = request.body.pipeThrough(new DecompressionStream("gzip"));
+    const snapshot = await new Response(input).json();
+    const {total, contest, capturedAt} = snapshot;
+    const boards = [{id:"total", capturedAt, rows:total, metadata:{contest}}];
+    for (const operator of operators) {
+      const board = snapshot.operators?.find(item => item.id === operator.id);
+      if (!board?.cases?.length || board.collectionError) return reply({error:"Incomplete operator"},400);
+      boards.push({id:operator.id, capturedAt:board.capturedAt, rows:board.rows,
+        metadata:{...operator, cases:board.cases}});
+    }
+    for (const board of boards) {
+      const age = Date.now() - Date.parse(board.capturedAt);
+      const rows = board.rows;
+      if (!Number.isFinite(age) || age < -30000 || age > 180000 ||
+          !Array.isArray(rows) || !rows.length || rows.some(row => !row.id) ||
+          new Set(rows.map(row => row.id)).size !== rows.length) {
+        return reply({error:"Invalid or expired board",id:board.id},400);
+      }
+    }
+    const token = crypto.randomUUID();
+    if (!await rpc("lease", {p_token:token,p_acquire:true})) return reply({busy:true},409);
+    try {
+      const saved = await mapConcurrent(boards, 3, async board => {
+        try {
+          return await rpc("ingest", {p_token:token, p_id:board.id, p_at:board.capturedAt,
+            p_metadata:{...board.metadata,standby:"github"}, p_rows:board.rows, p_error:null});
+        } catch (error) {
+          console.error(board.id, error.message);
+          return false;
+        }
+      });
+      return reply({saved:saved.filter(Boolean).length});
+    } finally {
+      await rpc("lease", {p_token:token,p_acquire:false});
+    }
+  }
+
   async function sample() {
     if (Date.now() > deadline) return reply({stopped: "contest-ended"});
+    const state = await rpc("standby_state", {});
+    let probe;
+    if (state.allFailed || state.active) {
+      // Probe before taking the writer lease, so a stalled upstream cannot block the relay.
+      try {
+        probe = await collectTotal({fetcher:(url,options) => fetcher(url,{
+          ...options,signal:AbortSignal.timeout(10000),
+        })});
+      } catch (error) {
+        return reply({standby:true,reason:error.message});
+      }
+    }
     const token = crypto.randomUUID();
     if (!await rpc("lease", {p_token: token, p_acquire: true})) return reply({skipped: "previous-cycle-running"});
     const cutoff = AbortSignal.timeout(52000);
@@ -109,7 +162,7 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, fetcher = fetc
         const parameters = {p_id: id, p_token: token};
         try {
           if (id === "total") {
-            const {capturedAt, contest, total} = await collectTotal({fetcher: sourceFetch});
+            const {capturedAt, contest, total} = probe ?? await collectTotal({fetcher: sourceFetch});
             if (new Set(total.map(row => row.id)).size !== total.length || total.some(row => !row.id)) {
               throw Error("总榜队伍标识异常");
             }
@@ -144,6 +197,13 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, fetcher = fetc
     const url = new URL(request.url);
     const path = url.pathname.replace(/^\/(?:functions\/v1\/)?ict-monitor(?=\/|$)/, "");
     if (request.method === "OPTIONS") return new Response(null, {headers});
+    if (path === "/internal/standby" && ["POST","GET"].includes(request.method)) {
+      if (!standbyToken || request.headers.get("Authorization") !== "Bearer " + standbyToken) {
+        return reply({error:"Unauthorized"},401);
+      }
+      try { return await acceptStandby(request); }
+      catch (error) { return reply({error:error.message},503); }
+    }
     if (path === "/internal/sample" && request.method === "POST") {
       if (!cronSecret || request.headers.get("Authorization") !== "Bearer " + cronSecret) return reply({error: "Unauthorized"}, 401);
       try { return await sample(); }
