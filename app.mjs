@@ -1,7 +1,9 @@
+import {statistics} from './lib/statistics.mjs';
+import {cleanCharts} from './lib/charts.mjs';
 import {scoreDrops} from './lib/score-drops.mjs';
-import {mountTotalTrend} from './lib/total-trend.mjs';
+import {mountTotalTrend} from './lib/total-trend.mjs?v=20261212-analysis';
 import {cacheBoard,readBoard} from './lib/board-cache.mjs';
-import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261212-base';
+import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261212-analysis';
 import {pageWindow,pageSizes} from './lib/pagination.mjs';
 import {number,valid,publicRows,csv} from './lib/model.mjs';
 import {compareRanking,meetsChangeFilter,rankingTarget,rivalCircle,rankBand} from './lib/ranking-insights.mjs?v=20261209-ranking';
@@ -88,7 +90,7 @@ function filtered(rows,filterStatus=status){const q=query.trim().toLowerCase();r
 function table(headers,rows){const labels=headers.map(h=>h.label??h);const labeled=rows.map(row=>{let i=0;return row.replace(/<td(\s[^>]*)?>/g,(tag,attrs='')=>'<td'+attrs+' data-label="'+esc(labels[i++]??'')+'">')});return '<div class="table-wrap"><table><thead><tr>'+headers.map(h=>'<th class="'+(h.num?'num':'')+'">'+esc(h.label??h)+(h.keys??'')+'</th>').join('')+'</tr></thead><tbody>'+ (labeled.join('')||'<tr><td colspan="'+headers.length+'" class="empty">暂无匹配记录</td></tr>')+'</tbody></table></div>';}
 function pagination(rows,render){const window=pageWindow(rows.length,pageSize,page);page=window.page;const controls=position=>'<div class="pager"><span>'+rows.length+' 条 · '+(rows.length?window.start+1:0)+'–'+window.end+'</span><div class="tools"><label>每页 <select data-page-size aria-label="每页条数（'+position+'）">'+pageSizes.map(n=>'<option value="'+n+'" '+(n===window.size?'selected':'')+'>'+(n===0?'全部展示':n+' 条')+'</option>').join('')+'</select></label><button data-page="-1" '+(page===0?'disabled':'')+'>上一页</button><label>第 <select data-page-index aria-label="选择页码（'+position+'）">'+Array.from({length:window.pages},(_,i)=>'<option value="'+i+'" '+(i===page?'selected':'')+'>'+(i+1)+'</option>').join('')+'</select> / '+window.pages+' 页</label><button data-page="1" '+(page+1>=window.pages?'disabled':'')+'>下一页</button></div></div>';return controls('顶部')+render(rows.slice(window.start,window.end))+controls('底部');}
 function filters(extra=''){return `<div class="filters"><input id="search" type="search" aria-label="搜索榜单" placeholder="${view==='overview'?'搜索队名或队伍 ID':'队名、提交人或提交 ID'}" value="${esc(query)}"><label><input id="only-favorite" type="checkbox" ${favoriteOnly?'checked':''}> 仅关注队伍</label>${extra}</div>`;}
-const viewTitles={drops:'藏分观察榜',overview:'竞赛总榜',operators:'算子分榜',operator:'算子分榜',teams:'队伍战报',submissions:'提交记录',tbest:'TBest 变化'};
+const viewTitles={stats:'统计分析',drops:'藏分观察榜',overview:'竞赛总榜',operators:'算子分榜',operator:'算子分榜',teams:'队伍战报',submissions:'提交记录',tbest:'TBest 变化'};
 let scope='all', expandedScores=saved('expanded-scores',false),showCharts=false;
 const byOperator=new WeakMap();
 function teamIndex(operator){
@@ -778,7 +780,8 @@ function render(){
   metrics();
   syncMyTeam();
   lastExport=null;
-  const markup=view==='drops'?dropsView():view==='operators'?operatorCards():view==='operator'?operatorView():view==='teams'?teamView():view==='submissions'?submissionsView():view==='tbest'?tbestView():overview();
+  const stats=view==='stats'?statistics(data,{myTeam,fmt,esc,date,teamCell,table,pagination,render,resetPage:()=>page=0}):null;
+  const markup=stats?stats.html:view==='drops'?dropsView():view==='operators'?operatorCards():view==='operator'?operatorView():view==='teams'?teamView():view==='submissions'?submissionsView():view==='tbest'?tbestView():overview();
   if(search){
     const draft=document.createElement('template');
     draft.innerHTML=markup;
@@ -796,6 +799,11 @@ function render(){
       if(current!==content)replaceSiblings(current,updated);
     }else content.innerHTML=markup;
   }else content.innerHTML=markup;
+  cleanCharts();
+  stats?.mount?.({
+    compare:(a,b)=>{teamId=a;compare=new Set([b]);navigate('teams')},
+    openOperator:id=>{opId=id;navigate('operator')},
+  });
   const trendRoot=content.querySelector('.total-history');
   if(trendRoot)mountTotalTrend(trendRoot,{
     peers:totalPeers,target:targetRanks.total??10,at:Date.parse(data.boardTimes?.total??data.capturedAt),
@@ -1062,7 +1070,7 @@ document.addEventListener('change',event=>{
 });
 
 document.addEventListener('change',e=>{if(!e.target.closest('#content'))return;const id=e.target.id,v=e.target.value;if(e.target.matches('[data-page-size]')){pageSize=Number(v);save('page-size',pageSize);page=0;render();return}if(e.target.matches('[data-page-index]')){movePage(Number(v),e.target);return}page=0;if(id==='only-favorite')favoriteOnly=e.target.checked;else if(id==='operator'){opId=v;caseId='';status=''}else if(id==='rank-period'||id==='rank-filter'){if(id==='rank-period'){rankPeriod=v;save('rank-period',v)}else rankFilter=v;render();return}else if(id==='count-order')countOrder=v;else if(id==='record-operator')recordOperator=v;else if(id==='record-status')recordStatus=v;else if(id==='status')status=v;else if(id==='case-rank'||id==='tbest-case')caseId=v;else if(id==='team'){teamId=v;compare.delete(v)}else if(id==='trend-operator'||id==='trend-period'||id==='trend-passed'){if(id==='trend-operator')trendOperator=v;else if(id==='trend-period')trendPeriod=v;else trendPassed=e.target.checked;trendSubmission='';render();document.getElementById(id)?.focus({preventScroll:true});return}else if(id==='compare'){if(v&&compare.size<4)compare.add(v)}else return;render()});
-document.addEventListener('click',e=>{if(e.target.id==='clear-compare'){compare.clear();render()}});$('#close-detail').onclick=()=>$('#detail').close();$('#theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;save('theme',t);if(view==='teams'||view==='tbest')render()};$('#refresh').onclick=refresh;window.addEventListener('hashchange',()=>{
+document.addEventListener('click',e=>{if(e.target.id==='clear-compare'){compare.clear();render()}});$('#close-detail').onclick=()=>$('#detail').close();$('#theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;save('theme',t);if(view==='teams'||view==='tbest'||view==='stats')render()};$('#refresh').onclick=refresh;window.addEventListener('hashchange',()=>{
   clearTimeout(searchTimer);
   composingSearch=null;
   page=0;
