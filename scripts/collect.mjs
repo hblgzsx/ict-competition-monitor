@@ -13,6 +13,8 @@ const results=await mapConcurrent(operators,3,meta=>stableOperator(meta,async me
 },previous?.operators.find(o=>o.id===meta.id),{onRetry:(error,attempt)=>console.warn(meta.title+' 第'+attempt+'次完整分页失败：'+error.message)}));
 const errors=results.filter(o=>o.collectionError).map(o=>({operator:o.title,...o.collectionError}));
 const current={schemaVersion:1,capturedAt:capturedAt,revision:'fallback:'+new Date().toISOString(),captureStartedAt:capturedAt,collection:{provider:'github',intervalSeconds:60,errors},contest:{id:contestId,title:contest.title,endTime:contest.end_time,rule:contest.scoring_rule,visibleTestcaseCount:contest.visible_testcase_count},total:totalRanking(total),operators:results},archive=mergeArchive(previous,current);
+// Preserve the last complete cloud cursor without labeling this fallback as a cloud snapshot.
+archive.historyBaseRevision=previous?.historyRevision??previous?.historyBaseRevision;
 await mkdir(new URL('data/',root),{recursive:true});
 for(const [name,value] of [['archive.json',archive],['latest.json',current],['status.json',{capturedAt:current.capturedAt,revision:current.revision,provider:'github',teams:current.total.length,operators:results.length}]]){const file=new URL('data/'+name,root),temp=new URL(file.href+'.tmp');await writeFile(temp,JSON.stringify(value));await rename(temp,file)}
 console.log('完整采集完成',current.total.length+' 队',Object.keys(archive.submissions).length+' 份已观测提交');

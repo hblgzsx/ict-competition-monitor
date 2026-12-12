@@ -1,7 +1,7 @@
 import {scoreDrops} from './lib/score-drops.mjs';
 import {mountTotalTrend} from './lib/total-trend.mjs';
 import {cacheBoard,readBoard} from './lib/board-cache.mjs';
-import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261212-quick';
+import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261212-base';
 import {pageWindow,pageSizes} from './lib/pagination.mjs';
 import {number,valid,publicRows,csv} from './lib/model.mjs';
 import {compareRanking,meetsChangeFilter,rankingTarget,rivalCircle,rankBand} from './lib/ranking-insights.mjs?v=20261209-ranking';
@@ -653,7 +653,7 @@ const expandedDrops=new Set();
 
 function dropsView(){
   const revision=data.historyRevision??data.revision??data.capturedAt;
-  if((!archive||data.historyRevision&&archive.historyRevision!==data.historyRevision)&&dropRequest!==revision){
+  if((!archive||archive.offline||data.historyRevision&&archive.historyRevision!==data.historyRevision)&&dropRequest!==revision){
     dropRequest=revision;
     dropError=false;
     loadArchive().then(value=>{

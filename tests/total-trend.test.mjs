@@ -36,3 +36,24 @@ test('drop ranking separates latest failures and awards from weighted score decl
   assert.equal(scoreDrops(data,rows).length,0);
   assert.equal(scoreDrops(data,rows,{failMode:true})[0].drop,240);
 });
+
+import {historySnapshot} from '../lib/live-source.mjs';
+
+test('cold start reads the Pages archive and merges only later changes, falling back on network errors',async()=>{
+  const base={historyBaseRevision:'base:1',events:[],submissions:{a:{score:50}}};
+  const calls=[];
+  const fetcher=async url=>{
+    calls.push(url);
+    if(url==='./data/archive.json')return Response.json(base);
+    return Response.json({delta:true,historyRevision:'base:2',events:[],submissions:{b:{score:98}}});
+  };
+  const live=await historySnapshot({fetcher});
+  assert.equal(calls.length,2);
+  assert.match(calls[1],/history[?]since=base%3A1$/);
+  assert.equal(live.submissions.a.score,50);
+  assert.equal(live.submissions.b.score,98);
+  assert.equal(live.historyRevision,'base:2');
+  const offline=await historySnapshot({previous:live,fetcher:async()=>{throw Error('network')}});
+  assert.equal(offline.offline,true);
+  assert.deepEqual(offline.submissions,live.submissions);
+});
