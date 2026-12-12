@@ -31,3 +31,9 @@ test('race follows distinct peers and excludes gaps from rank changes',()=>{
   const sample=(at,rank)=>({at,teams:[[rank,500]]});
   assert.deepEqual(raceChanges([sample(0,5),sample(60000,3),sample(960000,8),sample(1020000,8)]),[1]);
 });
+
+import {project} from '../lib/history-pool.mjs';
+test('chart cache selects and reorders submissions by team ID',()=>{
+  const rows=[{at:123,cut:87,teams:[[1,98],null,[2,94]]}];
+  assert.deepEqual(project({ids:['t','u','v'],rows},['v','t']),[{at:123,cut:87,teams:[[2,94],[1,98]]}]);
+});
