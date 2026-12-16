@@ -244,7 +244,8 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
     const startedAt = new Date().toISOString();
     const enqueueWrite = createWriteQueue();
     try {
-      const results = await mapConcurrent(sampleOrder, 3, async (id) => {
+      const results = await mapConcurrent(sampleOrder, 1, async (id, index) => {
+        if (index > 0 && !cutoff.aborted) await new Promise((resolve) => setTimeout(resolve, 150));
         const meta = operators.find(operator => operator.id === id);
         const parameters = {p_id: id, p_token: token};
         try {
@@ -269,7 +270,7 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
           }
           const {rows, capturedAt, ...metadata} = await stableOperator(
             meta,
-            (item) => collectOperator(item, {fetcher: sourceFetch}),
+            (item) => collectOperator(item, {fetcher: sourceFetch, pageConcurrency: 3}),
             null,
             {attempts: 3, delayMs: 300, signal: cutoff},
           );
