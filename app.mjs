@@ -1,14 +1,14 @@
-import {statistics} from './lib/statistics.mjs?v=pool1';
+import {statistics} from './lib/statistics.mjs?v=20261216-sync';
 import {cleanCharts} from './lib/charts.mjs';
 import {scoreDrops} from './lib/score-drops.mjs';
 import {mountTotalTrend} from './lib/total-trend.mjs?v=pool1';
 import {cacheBoard,readBoard} from './lib/board-cache.mjs';
-import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261212-analysis';
+import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261216-sync';
 import {pageWindow,pageSizes} from './lib/pagination.mjs';
 import {number,valid,publicRows,csv} from './lib/model.mjs';
 import {compareRanking,meetsChangeFilter,rankingTarget,rivalCircle,rankBand} from './lib/ranking-insights.mjs?v=20261209-ranking';
-import {scorePoints} from './lib/score-trend.mjs?v=20261209-trends';
-import {timeChart} from './lib/time-chart.mjs?v=20261209-trends';
+import {mergeLiveSubmissions,scorePoints} from './lib/score-trend.mjs?v=20261216-sync';
+import {timeChart} from './lib/time-chart.mjs?v=20261216-sync';
 import {activeTeams,submissionActivity,submissionCounts,submissionName,teamCaseGaps,topScores} from './lib/race-insights.mjs?v=20261212-counts';
 const dateFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium',hourCycle:'h23'});
 const $=s=>document.querySelector(s),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),fmt=x=>number(x)?x.toFixed(2):'—',time=x=>valid(x)?x>=1000?(x/1000).toFixed(2)+' ms':x.toFixed(2)+' μs':'未公开',date=value=>{
@@ -26,7 +26,7 @@ let recordMode='records',recordPerson=null,countOrder='count';
 let activityHour=null,activityTeam='',recordOperator='',recordStatus='';
 let pendingCase='';
 let trendOperator='',trendPeriod='all',trendPassed=false,trendSubmission='';
-let trendRequestedRevision=null,trendLoading=false,trendLoadError=false,trendResult;
+let trendRequestedRevision=null,trendLoading=false,trendLoadError=false,trendResult,archiveSyncAttempt='';
 let searchTimer, composingSearch=null, pickerComposing=false;
 const teamOrder=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
 const teamPicker=$('#team-picker');
@@ -123,22 +123,32 @@ function metrics(){
 }
 
 const clockFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function latestBoardTime(operator){
+  const candidates=operator?[operator.capturedAt]:[data?.capturedAt,data?.boardTimes?.total,...(data?.operators??[]).map(o=>o.capturedAt)];
+  return Math.max(Date.now(),...candidates.map(v=>Date.parse(v)).filter(Number.isFinite));
+}
+function pollIntervalMs(){
+  return 30000;
+}
 function freshness(){
   if(!data)return;
   const at=view==='operator'||view==='tbest'?op().capturedAt:view==='overview'?data.boardTimes?.total??data.capturedAt:data.capturedAt;
   const age=Math.max(0,Math.floor((Date.now()-Date.parse(at))/60000));
   const local=data.connection==='cached',backup=data.connection==='backup';
   const stamp=$('#freshness');
+  const interval=Math.round(pollIntervalMs()/1000);
   stamp.textContent=(local?'本地快照':backup?'备用快照':'更新于')+' '+clockFormat.format(new Date(at));
-  stamp.title=date(at)+' · 北京时间 · 每分钟检查';
+  stamp.title=date(at)+' · 北京时间 · 每 '+interval+' 秒检查';
   stamp.classList.toggle('stale',age>15||backup||local);
-  const issues=data.collection?.errors?.length;
+  const errors=data.collection?.errors??[];
+  const issues=errors.length;
+  const failedNames=[...new Set(errors.map(e=>e.operator).filter(Boolean))].join('、');
   const olderArchive=['teams','tbest','submissions','drops'].includes(view)&&archive?.offline;
   const warning=local?'正在同步最新榜单…':[
     olderArchive?'历史同步失败，显示已缓存的提交和 TBest 记录。':'',
     backup?'实时更新暂不可用，显示最近有效快照。':'',
     age>15?'快照时间 '+date(at)+'，已超过 15 分钟。':'',
-    issues?`${issues} 个榜单采集异常。`:''
+    issues?`${issues} 个榜单采集异常${failedNames?'（'+failedNames+'）':''}。`:''
   ].join('');
   $('#notice').textContent=warning;
   $('#notice').classList.toggle('warning',!local&&Boolean(warning));
@@ -440,7 +450,10 @@ function operatorView(){const o=op(),visible=o.cases.filter(c=>!c.hidden&&!c.una
  addRankChangesToCsv(matched,changes,comparison);
  return `<div class="card"><div class="card-head"><div><h2>${esc(o.title)}</h2><span class="subtext">难度 ${o.difficulty} · 公开 ${visible.length} 点 / 隐藏 ${hidden} 点 · 分榜采集 ${date(o.capturedAt)}</span></div><select id="operator">${options()}</select>${buttons()}</div>${caseId?'':rankingInsights(o.id,o.rows,changes)}${filters(`<select id="case-rank"><option value="">官方排名</option>${visible.map(c=>`<option value="${c.id}" ${caseId===c.id?'selected':''}>公开点 ${c.index} 耗时排行</option>`).join('')}</select><select id="status"><option value="">全部状态</option>${[...new Set(o.rows.map(r=>r.status).filter(Boolean))].map(s=>`<option value="${esc(s)}" ${s===status?'selected':''}>${esc(s)}</option>`).join('')}</select>`+(comparison?rankingComparisonControls(comparison,changes,matching):''))}${referenceGrid(o,visible)}${caseId?'<div class="note">按所选公开点的有效耗时排序，再次点击该点可返回官方分榜。</div>':''}${pagination(matched,slice=>table(heads,[...pinnedRows(rows,matched,row),...slice.map(r=>row(r))]))}</div>`;
 }
-function operatorCards(){return `<div class="card-head"><div><h2>全部算子</h2><p class="subtext">选择算子查看官方排名与公开点耗时。</p></div></div><div class="operator-grid">${data.operators.map((o,i)=>`<button class="card op" data-op="${o.id}"><small>OPERATOR ${String(i+1).padStart(2,'0')} · 难度 ${o.difficulty}</small><h3>${esc(o.title)}</h3><span class="subtext">${o.rows.length} 支队伍 · ${o.cases.filter(c=>!c.hidden).length} / ${o.cases.length} 个点公开</span><strong>${fmt(o.rows[0]?.score)} <small>领先分数</small></strong><div class="bar"><i style="width:${o.cases.filter(c=>!c.hidden).length/o.cases.length*100}%"></i></div><span class="subtext">${esc(o.rows[0]?.name??'暂无领先队伍')} →</span></button>`).join('')}</div>`;}
+function operatorCards(){
+  const failed=new Set((data.collection?.errors??[]).map(e=>e.operator).filter(Boolean));
+  return `<div class="card-head"><div><h2>全部算子</h2><p class="subtext">选择算子查看官方排名与公开点耗时。</p></div></div><div class="operator-grid">${data.operators.map((o,i)=>`<button class="card op" data-op="${o.id}"><small>OPERATOR ${String(i+1).padStart(2,'0')} · 难度 ${o.difficulty}${failed.has(o.title)?' · 采集异常':''}</small><h3>${esc(o.title)}</h3><span class="subtext">${o.rows.length} 支队伍 · ${o.cases.filter(c=>!c.hidden).length} / ${o.cases.length} 个点公开 · ${clockFormat.format(new Date(o.capturedAt))}</span><strong>${fmt(o.rows[0]?.score)} <small>领先分数</small></strong><div class="bar"><i style="width:${o.cases.filter(c=>!c.hidden).length/o.cases.length*100}%"></i></div><span class="subtext">${esc(o.rows[0]?.name??'暂无领先队伍')} →</span></button>`).join('')}</div>`;
+}
 function scoreTrend(team){
   const revision=data.historyRevision??data.revision??data.capturedAt;
   const current=archive&&!archive.offline&&(!data.historyRevision||archive.historyRevision===data.historyRevision);
@@ -448,17 +461,17 @@ function scoreTrend(team){
     trendRequestedRevision=revision;
     trendLoading=true;
     loadArchive().then(value=>{
-      trendLoadError=Boolean(data.historyRevision&&value.historyRevision!==revision);
+      trendLoadError=Boolean(value.offline||(data.historyRevision&&value.historyRevision!==revision));
     }).catch(()=>{trendLoadError=true}).finally(()=>{
       trendLoading=false;
       if(view==='teams')render();
     });
   }
-  const rows=archive?submissionIndex().teams.get(team.id)??[]:[];
+  const rows=submissionIndex().teams.get(team.id)??[];
   const withHistory=new Set(rows.filter(row=>number(row.score)&&number(Date.parse(row.submittedAt))).map(row=>row.operatorId));
   const operator=data.operators.find(op=>op.id===trendOperator) ??
     data.operators.find(op=>withHistory.has(op.id)) ?? data.operators[0];
-  const points=scorePoints(rows,team.id,operator.id,{period:trendPeriod,passed:trendPassed});
+  const points=scorePoints(rows,team.id,operator.id,{period:trendPeriod,passed:trendPassed,now:latestBoardTime(operator)+60000});
   const selected=points.find(point=>point.row.submissionId===trendSubmission)??points.at(-1);
   const index=selected?points.indexOf(selected):-1;
   trendResult={team,operator,points,index};
@@ -488,10 +501,10 @@ function scoreTrend(team){
       <label>时间 <select id="trend-period">${periods.map(([value,label])=>`<option value="${value}" ${value===trendPeriod?'selected':''}>${label}</option>`).join('')}</select></label>
       <label><input type="checkbox" id="trend-passed" ${trendPassed?'checked':''}> 仅 Pass</label>
     </div>
-    ${trendLoading?'<p class="chart-empty" role="status">正在读取历史分数…</p>':''}
-    ${trendLoadError&&!trendLoading?`<div class="trend-load-error">${archive?'当前显示已读历史':'历史分数读取失败'} <button data-trend-retry>重试</button></div>`:''}
-    ${metrics}${archive?chart:''}${selected?`<div class="trend-legend"><span class="passed">Pass</span><span class="other">其他状态</span><span class="unknown">状态未记录</span></div>${scorePointDetail(selected,index,points.length,operator)}`:''}
-    <div class="note">每个点取本站已采集提交的最近观测官方分。横轴为北京时间，缺少提交时间或官方分的记录不绘制。</div>
+    ${trendLoading?'<p class="chart-empty" role="status">正在同步历史分数…</p>':''}
+    ${trendLoadError&&!trendLoading?`<div class="trend-load-error">${archive?'历史同步受限，已合并当前榜单最新提交':'历史分数读取失败，仅展示当前榜单提交'} <button data-trend-retry>重试</button></div>`:''}
+    ${metrics}${archive||points.length?chart:''}${selected?`<div class="trend-legend"><span class="passed">Pass</span><span class="other">其他状态</span><span class="unknown">状态未记录</span></div>${scorePointDetail(selected,index,points.length,operator)}`:''}
+    <div class="note">每个点取本站已采集提交的最近观测官方分（自动合并当前榜单最新提交）。横轴为北京时间，缺少提交时间或官方分的记录不绘制。</div>
   </section>`;
 }
 
@@ -552,8 +565,10 @@ async function loadArchive(){if(archive&&!archive.offline&&(!data?.historyRevisi
 
 let indexedArchive;
 function submissionIndex(){
-  if(indexedArchive?.source===archive.submissions)return indexedArchive;
-  const rows=Object.values(archive.submissions),teams=new Map(),statuses=new Set();
+  const archiveSource=archive?.submissions??null,operators=data?.operators??null;
+  if(indexedArchive?.source===archiveSource&&indexedArchive?.operators===operators)return indexedArchive;
+  const merged=mergeLiveSubmissions(archiveSource,operators);
+  const rows=Object.values(merged),teams=new Map(),statuses=new Set();
   const times=new Map();
   for(const row of rows){
     times.set(row,Date.parse(row.submittedAt??row.firstObservedAt)||0);
@@ -562,7 +577,7 @@ function submissionIndex(){
     teams.get(row.id).push(row);
   }
   rows.sort((a,b)=>times.get(b)-times.get(a));
-  indexedArchive={source:archive.submissions,rows,teams,statuses:[...statuses].sort()};
+  indexedArchive={source:archiveSource,operators,merged,rows,teams,statuses:[...statuses].sort()};
   return indexedArchive;
 }
 
@@ -604,15 +619,17 @@ function submissionTable(rows,mode,now){
 }
 
 function submissionsView(){
-  if(archive&&data.historyRevision&&archive.historyRevision!==data.historyRevision&&!archivePromise){
-    loadArchive().then(value=>{if(view==='submissions'){if(value.historyRevision===data.historyRevision)render();else freshness()}}).catch(()=>{});
+  const revision=data.historyRevision??data.revision??data.capturedAt;
+  if(archive&&(archive.offline||(data.historyRevision&&archive.historyRevision!==data.historyRevision))&&archiveSyncAttempt!==revision&&!archivePromise){
+    archiveSyncAttempt=revision;
+    loadArchive().then(value=>{if(view==='submissions'){if(!value.offline&&(!data.historyRevision||value.historyRevision===data.historyRevision))render();else freshness()}}).catch(()=>{});
   }
   if(!archive){
     loadArchive().then(()=>{if(view==='submissions')render()}).catch(error=>$('#notice').textContent=error.message);
     return '<div class="empty">正在读取历史账本…</div>';
   }
   const {rows:all,statuses,teams}=submissionIndex();
-  const now=Date.now();
+  const now=latestBoardTime();
   const matching=filtered(recordOperator?all.filter(row=>row.operatorId===recordOperator):all,recordStatus);
   const hours=submissionActivity(matching,now);
   const selected=hours.find(hour=>hour.start===activityHour);
@@ -715,8 +732,10 @@ function dropsView(){
 }
 
 function tbestView(){
-  if(archive&&data.historyRevision&&archive.historyRevision!==data.historyRevision&&!archivePromise){
-    loadArchive().then(result=>{if(view==='tbest'){if(result.historyRevision===data.historyRevision)render();else freshness()}}).catch(()=>{});
+  const revision=data.historyRevision??data.revision??data.capturedAt;
+  if(archive&&(archive.offline||(data.historyRevision&&archive.historyRevision!==data.historyRevision))&&archiveSyncAttempt!==revision&&!archivePromise){
+    archiveSyncAttempt=revision;
+    loadArchive().then(result=>{if(view==='tbest'){if(!result.offline&&(!data.historyRevision||result.historyRevision===data.historyRevision))render();else freshness()}}).catch(()=>{});
   }
   if(!archive){
     loadArchive().then(()=>{if(view==='tbest')render()}).catch(error=>$('#notice').textContent=error.message);
@@ -821,17 +840,31 @@ function render(){
   freshness();
 }
 function navigate(to){page=0;query='';status='';caseId='';location.hash=to;if(view===to){render();window.scrollTo(0,0)}}
+let refreshTimer;
+function scheduleRefresh(){
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(()=>{if(!document.hidden)refresh();else scheduleRefresh()},pollIntervalMs());
+}
 async function refresh(){
   if(busy)return;
   busy=true;
+  clearTimeout(refreshTimer);
   $('#refresh').disabled=true;
   try{
     const next=await latestSnapshot(data,{publishedAt,onPreview:preview=>{
       if(!data){data=preview;render()}
     }});
-    const changed=!data||next.revision!==data.revision||next.capturedAt!==data.capturedAt;
+    const boardTimesChanged=!data||JSON.stringify(next.boardTimes)!==JSON.stringify(data.boardTimes);
+    const errorsChanged=JSON.stringify(next.collection?.errors??[])!==JSON.stringify(data?.collection?.errors??[]);
+    const historyChanged=next.historyRevision!==data?.historyRevision;
+    const changed=!data||next.revision!==data.revision||historyChanged||next.capturedAt!==data.capturedAt||boardTimesChanged||errorsChanged;
     const wasCached=data?.connection==='cached';
     data=next;
+    if(historyChanged||archive?.offline){
+      trendRequestedRevision=null;
+      dropRequest='';
+      archiveSyncAttempt='';
+    }
     if(changed||wasCached||archive?.offline){
       if(!next.historyRevision&&changed)archive=null;
       render();
@@ -851,6 +884,7 @@ async function refresh(){
   }finally{
     busy=false;
     $('#refresh').disabled=false;
+    scheduleRefresh();
   }
 }
 
@@ -970,7 +1004,7 @@ document.addEventListener('click',event=>{
     if(!menu.contains(event.target)||event.target.closest('button'))menu.open=false;
   }
 });
-document.addEventListener('click',async e=>{const b=e.target.closest('button,[data-op],circle');if(!b)return;if(handleScoreTrendAction(b)||handleChartAction(b))return;if(b.dataset.star){favorites.has(b.dataset.star)?favorites.delete(b.dataset.star):favorites.add(b.dataset.star);save('favorites',[...favorites]);render()}else if(b.dataset.team){teamId=b.dataset.team;compare.delete(teamId);navigate('teams')}else if(b.dataset.op){opId=b.dataset.op;navigate('operator')}else if(b.dataset.page){movePage(page+Number(b.dataset.page),b)}else if(b.hasAttribute('data-export')&&lastExport)download(csv(lastExport.headers,lastExport.getRows?.()??lastExport.rows),'text/csv;charset=utf-8',lastExport.name+'.csv');else if(b.hasAttribute('data-image')||b.hasAttribute('data-copy-image'))image(b.closest('.card'),b.hasAttribute('data-copy-image'));else if(b.dataset.event){const event=archive.events[Number(b.dataset.event)];$('#detail-content').innerHTML=`<h2>${esc(event.operator)} · 公开点 ${event.index}</h2><p>${date(event.at)} · ${time(event.before)} → ${time(event.after)}</p><p>${esc(event.holders.map(h=>h.name+' · 提交 '+h.submissionId).join('；')||'未采集到匹配归属')}</p><p class="subtext">${esc(event.attribution)}</p>`;$('#detail').showModal()}else if(b.dataset.submission){const o=data.operators.find(o=>o.id===b.dataset.operator),row=o.rows.find(r=>r.submissionId===b.dataset.submission)??(await loadArchive()).submissions[Object.keys(archive.submissions).find(k=>k.startsWith(o.id+':')&&k.endsWith(':'+b.dataset.submission))];if(!row)return;$('#detail-content').innerHTML=`<h2>${esc(row.name)} · ${esc(o.title)}</h2><p>${esc(row.displayId??row.submissionId)} · ${esc(row.submitter)} · ${date(row.submittedAt)} · 官方分 ${fmt(row.score)}</p>${table(['测试点','状态','公开耗时','当前参考'],o.cases.map(c=>`<tr><td>点 ${c.index}</td><td>${esc(row.statuses[c.index-1])}</td><td>${c.hidden?'隐藏':time(row.times[c.index-1])}</td><td>${c.hidden?'隐藏':time(c.tbest)}</td></tr>`))}<a href="https://cannjudge.cn/public/ictcompetition/${encodeURIComponent(o.name)}/submission/${encodeURIComponent(row.submissionId)}" target="_blank" rel="noopener">官方提交详情 ↗</a>`;$('#detail').showModal()}});
+document.addEventListener('click',async e=>{const b=e.target.closest('button,[data-op],circle');if(!b)return;if(handleScoreTrendAction(b)||handleChartAction(b))return;if(b.dataset.star){favorites.has(b.dataset.star)?favorites.delete(b.dataset.star):favorites.add(b.dataset.star);save('favorites',[...favorites]);render()}else if(b.dataset.team){teamId=b.dataset.team;compare.delete(teamId);navigate('teams')}else if(b.dataset.op){opId=b.dataset.op;navigate('operator')}else if(b.dataset.page){movePage(page+Number(b.dataset.page),b)}else if(b.hasAttribute('data-export')&&lastExport)download(csv(lastExport.headers,lastExport.getRows?.()??lastExport.rows),'text/csv;charset=utf-8',lastExport.name+'.csv');else if(b.hasAttribute('data-image')||b.hasAttribute('data-copy-image'))image(b.closest('.card'),b.hasAttribute('data-copy-image'));else if(b.dataset.event){const event=archive.events[Number(b.dataset.event)];$('#detail-content').innerHTML=`<h2>${esc(event.operator)} · 公开点 ${event.index}</h2><p>${date(event.at)} · ${time(event.before)} → ${time(event.after)}</p><p>${esc(event.holders.map(h=>h.name+' · 提交 '+h.submissionId).join('；')||'未采集到匹配归属')}</p><p class="subtext">${esc(event.attribution)}</p>`;$('#detail').showModal()}else if(b.dataset.submission){const o=data.operators.find(o=>o.id===b.dataset.operator),row=o.rows.find(r=>r.submissionId===b.dataset.submission)??(await loadArchive()).submissions[Object.keys(archive.submissions).find(k=>k.startsWith(o.id+':')&&k.endsWith(':'+b.dataset.submission))];if(!row)return;$('#detail-content').innerHTML=`<h2>${esc(row.name)} · ${esc(o.title)}</h2><p>${esc(row.displayId??row.submissionId)} · ${esc(row.submitter)} · ${date(row.submittedAt)} · 官方分 ${fmt(row.score)}</p>${table(['测试点','状态','公开耗时','当前参考'],o.cases.map(c=>`<tr><td>点 ${c.index}</td><td>${esc(row.statuses?.[c.index-1]??(c.hidden?'Hidden':'未公开'))}</td><td>${c.hidden?'隐藏':time(row.times?.[c.index-1])}</td><td>${c.hidden?'隐藏':time(c.tbest)}</td></tr>`))}<a href="https://cannjudge.cn/public/ictcompetition/${encodeURIComponent(o.name)}/submission/${encodeURIComponent(row.submissionId)}" target="_blank" rel="noopener">官方提交详情 ↗</a>`;$('#detail').showModal()}});
 function movePage(index,control){
   const fromBottom=control.closest('.pager')!==document.querySelector('.pager');
   page=index;
@@ -1080,7 +1114,7 @@ document.addEventListener('click',e=>{if(e.target.id==='clear-compare'){compare.
   pendingCase='';
   render();
   window.scrollTo(0,0);
-});setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+});document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 const publishedAt=document.querySelector('meta[name="snapshot-time"]')?.content;
 const initial=await Promise.race([readBoard(),new Promise(resolve=>setTimeout(resolve,350))]);
 if(initial&&!data&&!(Date.parse(initial.boardTimes?.total??initial.capturedAt)<Date.parse(publishedAt))){data=initial;render()}

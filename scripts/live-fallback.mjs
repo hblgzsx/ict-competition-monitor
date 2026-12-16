@@ -14,6 +14,7 @@ const token=process.env.ICT_STANDBY_TOKEN;
 if(!token)throw Error('缺少备用采集配置');
 const stop=Date.now()+minutes*60000;
 const deadline=Date.parse('2027-03-04T16:05:00Z');
+const intervalMs=60000;
 
 
 async function standby(body){
@@ -28,10 +29,10 @@ async function standby(body){
 }
 
 async function collect(){
-  const {capturedAt,contest,total}=await collectTotal();
+  const boards=await mapConcurrent(operators,3,meta=>stableOperator(meta,collectOperator,null,{attempts:3,delayMs:300}));
+  const {capturedAt,contest,total}=await stableOperator({id:'total'},()=>collectTotal(),null,{attempts:2,delayMs:250});
   const rows=total.map(({id,name,score,rank,passCount,attemptCount,submissionCount})=>
     ({id,name,score,rank,passCount,attemptCount,submissionCount}));
-  const boards=await mapConcurrent(operators,4,meta=>stableOperator(meta,collectOperator,null,{attempts:2}));
   return gzipSync(JSON.stringify({capturedAt,contest,total:rows,operators:boards}));
 }
 
@@ -59,7 +60,7 @@ while(Date.now()<stop&&Date.now()<deadline){
   }catch(error){
     console.error(new Date().toISOString(),error.message);
   }
-  const delay=Math.max(0,60000-(Date.now()-start));
+  const delay=Math.max(0,intervalMs-(Date.now()-start));
   if(Date.now()+delay>=Math.min(stop,deadline))break;
   await wait(delay);
 }

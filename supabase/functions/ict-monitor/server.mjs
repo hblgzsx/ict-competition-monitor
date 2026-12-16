@@ -1,8 +1,12 @@
 import { collectOperator, collectTotal } from "../../../cloudflare/sampler.mjs";
 import { mapConcurrent } from "../../../lib/concurrency.mjs";
+import { stableOperator } from "../../../lib/collect-resilience.mjs";
+import { applyBoardChanges } from "../../../lib/supabase-snapshot.mjs";
 import operators from "../../../data/operators.json" with { type: "json" };
 
 const parts = ["total", ...operators.map(({id}) => id)];
+// Fetch operators first and total right after so total aligns closely with fresh operator snapshots.
+const sampleOrder = [...operators.map(({id}) => id), "total"];
 const deadline = Date.parse("2027-03-04T16:05:00Z");
 const routes = new Map([
   ["/api/total-trend", "total-trend"],
@@ -76,7 +80,24 @@ function historyResponse(packet, first, load, request) {
   });
 }
 
+function createWriteQueue() {
+  let tail = Promise.resolve();
+  return (task) => {
+    const next = tail.then(task, task);
+    tail = next.catch(() => {});
+    return next;
+  };
+}
+
 export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, fetcher = fetch}) {
+  let statusCache = null;
+  let snapshotCache = null;
+  let snapshotPromise = null;
+
+  function invalidateCaches() {
+    statusCache = null;
+  }
+
   async function rpc(name, args) {
     const auth = {apikey: serviceKey, "Content-Type": "application/json"};
     if (!serviceKey.startsWith("sb_secret_")) auth.Authorization = "Bearer " + serviceKey;
@@ -91,10 +112,71 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
       const message = typeof details.message === "string" ? details.message.slice(0,180) : "";
       console.error(JSON.stringify({kind:"ict-database-error", method:name, status:response.status, code:details.code, message}));
       const error = Error("数据库请求 " + name + " HTTP " + response.status);
+      error.status = response.status;
       error.diagnostic = {code:details.code, message};
       throw error;
     }
     return response.json();
+  }
+
+  async function readStatusCached() {
+    const now = Date.now();
+    if (statusCache && now - statusCache.at < 5000) return statusCache.value;
+    const packet = await rpc("read", {p_since: null, p_mode: "status"});
+    if (packet.boards === parts.length) statusCache = {at: now, value: packet};
+    return packet;
+  }
+
+  async function loadFullSnapshot() {
+    const status = await readStatusCached();
+    if (status.boards !== parts.length) return {initializing: true};
+    if (snapshotCache?.revision === status.revision) {
+      return applyBoardChanges(snapshotCache, {...status, parts: {}});
+    }
+    if (snapshotPromise) return snapshotPromise;
+    snapshotPromise = (async () => {
+      if (snapshotCache?.revision) {
+        const delta = await rpc("read", {p_since: snapshotCache.revision, p_mode: "latest"});
+        if (delta.boards !== parts.length) return {initializing: true};
+        if (delta.delta) {
+          snapshotCache = applyBoardChanges(snapshotCache, delta);
+          statusCache = {at: Date.now(), value: {...status, ...delta, parts: undefined}};
+          return snapshotCache;
+        }
+        snapshotCache = fullSnapshot(delta);
+        return snapshotCache;
+      }
+      // Assemble cold snapshot in small per-board reads so Postgres never builds a 7MB+ single JSONB datum.
+      const boardPackets = await mapConcurrent(parts, 3, (id) =>
+        rpc("read", {p_since: null, p_mode: "latest", p_board: id}),
+      );
+      const latestMeta = boardPackets.at(-1);
+      if (latestMeta.boards !== parts.length) return {initializing: true};
+      const combined = {
+        ...latestMeta,
+        delta: false,
+        parts: Object.fromEntries(parts.map((id, i) => [id, boardPackets[i].parts?.[id]])),
+      };
+      if (parts.some((id) => !combined.parts[id])) {
+        throw Error("分榜装配不完整");
+      }
+      snapshotCache = fullSnapshot(combined);
+      return snapshotCache;
+    })().finally(() => {
+      snapshotPromise = null;
+    });
+    return snapshotPromise;
+  }
+
+  async function ingestWithRetry(args, signal) {
+    try {
+      return await rpc("ingest", args);
+    } catch (error) {
+      if (signal?.aborted || (error.status && error.status < 500)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (signal?.aborted) throw error;
+      return rpc("ingest", args);
+    }
   }
 
   async function acceptStandby(request) {
@@ -123,16 +205,19 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
     const token = crypto.randomUUID();
     if (!await rpc("lease", {p_token:token,p_acquire:true})) return reply({busy:true},409);
     try {
-      const saved = await mapConcurrent(boards, 3, async board => {
+      let saved = 0;
+      for (const board of boards) {
         try {
-          return await rpc("ingest", {p_token:token, p_id:board.id, p_at:board.capturedAt,
-            p_metadata:{...board.metadata,standby:"github"}, p_rows:board.rows, p_error:null});
+          if (await ingestWithRetry({p_token:token, p_id:board.id, p_at:board.capturedAt,
+            p_metadata:{...board.metadata,standby:"github"}, p_rows:board.rows, p_error:null})) {
+            saved++;
+          }
         } catch (error) {
           console.error(board.id, error.message);
-          return false;
         }
-      });
-      return reply({saved:saved.filter(Boolean).length});
+      }
+      invalidateCaches();
+      return reply({saved});
     } finally {
       await rpc("lease", {p_token:token,p_acquire:false});
     }
@@ -154,38 +239,59 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
     }
     const token = crypto.randomUUID();
     if (!await rpc("lease", {p_token: token, p_acquire: true})) return reply({skipped: "previous-cycle-running"});
-    const cutoff = AbortSignal.timeout(52000);
+    const cutoff = AbortSignal.timeout(50000);
     const sourceFetch = (url, options) => fetcher(url, {...options, signal: AbortSignal.any([cutoff, options.signal])});
     const startedAt = new Date().toISOString();
+    const enqueueWrite = createWriteQueue();
     try {
-      const results = await mapConcurrent(parts, 4, async (id) => {
+      const results = await mapConcurrent(sampleOrder, 3, async (id) => {
         const meta = operators.find(operator => operator.id === id);
         const parameters = {p_id: id, p_token: token};
         try {
           if (id === "total") {
-            const {capturedAt, contest, total} = probe ?? await collectTotal({fetcher: sourceFetch});
+            const {capturedAt, contest, total} = probe ?? await stableOperator(
+              {id: "total"},
+              () => collectTotal({fetcher: sourceFetch}),
+              null,
+              {attempts: 2, delayMs: 250, signal: cutoff},
+            );
             if (new Set(total.map(row => row.id)).size !== total.length || total.some(row => !row.id)) {
               throw Error("总榜队伍标识异常");
             }
             const rows = total.map(({id,name,score,rank,passCount,attemptCount,submissionCount}) => ({
               id,name,score,rank,passCount,attemptCount,submissionCount,
             }));
-            const saved = await rpc("ingest", {...parameters, p_at: capturedAt, p_metadata: {contest}, p_rows: rows, p_error: null});
+            const saved = await enqueueWrite(() => ingestWithRetry(
+              {...parameters, p_at: capturedAt, p_metadata: {contest}, p_rows: rows, p_error: null},
+              cutoff,
+            ));
             return {id, ok: saved, rows: rows.length};
           }
-          const {rows, capturedAt, ...metadata} = await collectOperator(meta, {fetcher: sourceFetch});
-          const saved = await rpc("ingest", {...parameters, p_at: capturedAt, p_metadata: metadata, p_rows: rows, p_error: null});
+          const {rows, capturedAt, ...metadata} = await stableOperator(
+            meta,
+            (item) => collectOperator(item, {fetcher: sourceFetch}),
+            null,
+            {attempts: 3, delayMs: 300, signal: cutoff},
+          );
+          const saved = await enqueueWrite(() => ingestWithRetry(
+            {...parameters, p_at: capturedAt, p_metadata: metadata, p_rows: rows, p_error: null},
+            cutoff,
+          ));
           return {id, ok: saved, rows: rows.length};
         } catch (error) {
           const message = String(error.message).slice(0,300);
           try {
-            await rpc("ingest", {...parameters, p_at: startedAt, p_metadata: null, p_rows: [], p_error: {at: new Date().toISOString(), message}});
+            await enqueueWrite(() => rpc("ingest", {
+              ...parameters, p_at: startedAt, p_metadata: null, p_rows: [],
+              p_error: {at: new Date().toISOString(), message},
+            }));
           } catch (writeError) {
             console.error(writeError.message);
           }
           return {id, ok: false, error: message, diagnostic: error.diagnostic};
         }
       });
+      invalidateCaches();
       console.info(JSON.stringify({kind: "ict-supabase-sample", startedAt, results}));
       return reply({startedAt, results}, results.every(result => result.ok) ? 200 : 503);
     } finally {
@@ -236,12 +342,38 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
         const baseline = await rpc("rank_baseline", {p_board:board,p_at:new Date(at).toISOString(),p_period:period});
         return publicResponse(baseline,request);
       }
+      if (mode === "status") {
+        const packet = await readStatusCached();
+        if (packet.boards !== parts.length) return reply({error: "榜单初始化中"}, 503);
+        return publicResponse(packet, request);
+      }
       const since = mode === "latest" || mode === "history" ? url.searchParams.get("since") : null;
-      const history = mode === "archive" || mode === "history";
-      const readMode = mode === "archive" ? "archive-meta" : mode;
-      const packet = await rpc("read", {p_since: since, p_mode: readMode});
+      if (mode === "latest" && !since) {
+        const snapshot = await loadFullSnapshot();
+        if (snapshot.initializing) return reply({error: "榜单初始化中"}, 503);
+        return publicResponse(snapshot, request);
+      }
+      if (mode === "archive") {
+        const [snapshot, historyMeta] = await Promise.all([
+          loadFullSnapshot(),
+          rpc("read", {p_since: null, p_mode: "history"}),
+        ]);
+        if (snapshot.initializing || historyMeta.boards !== parts.length) return reply({error: "榜单初始化中"}, 503);
+        let cursor = "";
+        const load = async () => {
+          const page = await rpc("history_page", {p_since: null, p_after: cursor});
+          cursor = page.cursor;
+          return page;
+        };
+        const first = await load();
+        return historyResponse({...snapshot, events: historyMeta.events}, first, load, request);
+      }
+      const packet = await rpc("read", {p_since: since, p_mode: mode});
       if (packet.boards !== parts.length) return reply({error: "榜单初始化中"}, 503);
-      if (history) {
+      if (mode === "history") {
+        if (since && since === packet.historyRevision) {
+          return publicResponse({...packet, submissions: {}}, request);
+        }
         let cursor = "";
         const load = async () => {
           const page = await rpc("history_page", {p_since:since,p_after:cursor});
@@ -249,7 +381,7 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
           return page;
         };
         const first = await load();
-        return historyResponse(mode === "archive" ? fullSnapshot(packet) : packet, first, load, request);
+        return historyResponse(packet, first, load, request);
       }
       if (mode === "latest" && !packet.delta) {
         return publicResponse(fullSnapshot(packet), request);

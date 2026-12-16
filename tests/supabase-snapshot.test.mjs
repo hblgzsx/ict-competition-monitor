@@ -78,3 +78,88 @@ test('the history API streams every page as one archive, with an intact gzip res
   assert.deepEqual(cursors,['','one']);
   assert.equal(json.historyRevision,'current');
 });
+
+test('history endpoint short-circuits when client revision already matches, and delta preserves startedAt',async()=>{
+  const calls=[];
+  const handle=serveMonitor({projectUrl:'https://test.invalid',serviceKey:'service',cronSecret:'private',
+    fetcher:async (url)=>{
+      calls.push(url);
+      return Response.json({boards:11,events:[],historyRevision:'epoch:42',delta:true,startedAt:'2026-12-07T00:00:00Z'});
+    }});
+  const res=await handle(new Request('https://test.invalid/ict-monitor/api/history?since=epoch:42'));
+  assert.equal(res.status,200);
+  const body=await res.json();
+  assert.deepEqual(body.submissions,{});
+  assert.equal(calls.length,1);
+  assert.ok(calls[0].endsWith('read'));
+  const merged=applyHistoryChanges(
+    {startedAt:'2026-12-07T00:00:00Z',submissions:{a:{score:1}},events:[]},
+    {delta:true,historyRevision:'epoch:43',submissions:{b:{score:2}},events:[]}
+  );
+  assert.equal(merged.startedAt,'2026-12-07T00:00:00Z');
+});
+
+test('primary sample retries transient operator pagination churn and serializes database ingests',async()=>{
+  let activeIngests=0,maxActiveIngests=0,flakyAttempts=0;
+  const flakyId=operators[0].id;
+  const handle=serveMonitor({projectUrl:'https://test.invalid',serviceKey:'service',cronSecret:'private',
+    fetcher:async (url,options)=>{
+      if(url.startsWith('https://cannjudge.cn/api/contests/'))return Response.json({title:'ICT',end_time:'2027-03-04T16:00:00Z'});
+      if(url.startsWith('https://cannjudge.cn/api/submissions/contest/'))return Response.json([{team:{_id:'t1',team_name:'T1'},score:100,passCount:1,attemptCount:1,submissionCount:1}]);
+      if(url.startsWith('https://cannjudge.cn/api/problems/')){
+        const opId=url.split('/api/problems/')[1].split('/')[0];
+        const page=Number(new URL(url).searchParams.get('page'));
+        if(opId===flakyId&&page===1)flakyAttempts++;
+        const mismatch=opId===flakyId&&flakyAttempts===1&&page===2;
+        return Response.json({
+          pages:2,total:mismatch?3:2,testcases:[{_id:'c1',tbest:2}],
+          rows:[{team:{_id:'t'+page,team_name:'T'+page},rank:page,score:90,status:'Pass',submission_id:'sub'+page,result:[{testcase_id:'c1',testcase_status:'Pass',time:2}]}],
+        });
+      }
+      if(url.endsWith('standby_state'))return Response.json({allFailed:false,active:false});
+      if(url.endsWith('lease'))return Response.json(true);
+      if(url.endsWith('ingest')){
+        activeIngests++;maxActiveIngests=Math.max(maxActiveIngests,activeIngests);
+        await new Promise(r=>setTimeout(r,5));
+        activeIngests--;
+        return Response.json(true);
+      }
+      throw Error('Unexpected URL '+url);
+    }});
+  const response=await handle(new Request('https://test.invalid/ict-monitor/internal/sample',{
+    method:'POST',headers:{Authorization:'Bearer private'},
+  }));
+  const payload=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(payload.results.length,11);
+  assert.ok(payload.results.every(item=>item.ok));
+  assert.equal(flakyAttempts,2);
+  assert.equal(maxActiveIngests,1);
+});
+
+test('cold /api/latest assembles per-board small reads and caches subsequent reads by revision',async()=>{
+  const readCalls=[];
+  let revision='epoch:10';
+  const handle=serveMonitor({projectUrl:'https://test.invalid',serviceKey:'service',cronSecret:'private',
+    fetcher:async (url,options)=>{
+      const args=JSON.parse(options.body);
+      readCalls.push(args);
+      const times=Object.fromEntries(['total',...operators.map(o=>o.id)].map(id=>[id,'2026-12-16T14:00:00Z']));
+      const base={boards:11,capturedAt:'2026-12-16T14:00:00Z',times,revision,historyRevision:revision,collection:{provider:'supabase',intervalSeconds:60,errors:[]}};
+      if(args.p_mode==='status')return Response.json(base);
+      if(args.p_board){
+        const meta=args.p_board==='total'?{contest:{title:'ICT'}}:{...operators.find(o=>o.id===args.p_board),cases:[]};
+        return Response.json({...base,delta:false,parts:{[args.p_board]:{metadata:meta,rows:{t1:{id:'t1',rank:1,score:100}}}}});
+      }
+      return Response.json({...base,delta:true,parts:{total:{metadata:{contest:{title:'ICT'}},rows:{t1:{id:'t1',rank:1,score:105}}}}});
+    }});
+  const first=await (await handle(new Request('https://test.invalid/ict-monitor/api/latest'))).json();
+  assert.equal(first.schemaVersion,1);
+  assert.equal(first.operators.length,10);
+  assert.equal(first.total[0].score,100);
+  const coldReads=readCalls.length;
+  assert.equal(coldReads,12); // 1 status + 11 per-board reads
+  const second=await (await handle(new Request('https://test.invalid/ict-monitor/api/latest'))).json();
+  assert.equal(second.total[0].score,100);
+  assert.equal(readCalls.length,coldReads); // Served directly from Edge status + snapshot cache
+});

@@ -49,3 +49,24 @@ test('a stale but successful live response cannot replace newer published or cac
   const again=await latestSnapshot(first,{fetcher});
   assert.equal(again.revision,'new');
 });
+
+test('collectOperator fetches remaining pages concurrently in order and exposes HTTP status for rate-limit handling',async()=>{
+  let active=0,maxActive=0;
+  const pagePayload=(p)=>({
+    pages:5,total:5,testcases:[{_id:'c1',tbest:2}],
+    rows:[{team:{_id:'t'+p,team_name:'T'+p},rank:p,score:100-p,status:'Pass',submission_id:'s'+p,result:[{testcase_id:'c1',testcase_status:'Pass',time:2+p}]}],
+  });
+  const board=await collectOperator({id:'op',title:'Op'},{pageConcurrency:3,fetcher:async url=>{
+    const page=Number(new URL(url).searchParams.get('page'));
+    active++;maxActive=Math.max(maxActive,active);
+    await new Promise(r=>setTimeout(r,8));
+    active--;
+    return Response.json(pagePayload(page));
+  }});
+  assert.deepEqual(board.rows.map(r=>r.id),['t1','t2','t3','t4','t5']);
+  assert.ok(maxActive>=2&&maxActive<=3);
+  await assert.rejects(
+    collectOperator({id:'op',title:'Op'},{fetcher:async()=>new Response('rate limited',{status:429,headers:{'Retry-After':'12'}})}),
+    error=>error.status===429&&error.retryAfter===12
+  );
+});
