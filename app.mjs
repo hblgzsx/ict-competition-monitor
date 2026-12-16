@@ -1,9 +1,9 @@
-import {statistics} from './lib/statistics.mjs?v=20261216-sync';
+import {statistics} from './lib/statistics.mjs?v=20261216-history2';
 import {cleanCharts} from './lib/charts.mjs';
 import {scoreDrops} from './lib/score-drops.mjs';
 import {mountTotalTrend} from './lib/total-trend.mjs?v=pool1';
-import {cacheBoard,readBoard} from './lib/board-cache.mjs';
-import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261216-sync';
+import {cacheBoard,readBoard} from './lib/board-cache.mjs?v=20261216-history2';
+import {latestSnapshot,historySnapshot,cloudEndpoint} from './lib/live-source.mjs?v=20261216-history2';
 import {pageWindow,pageSizes} from './lib/pagination.mjs';
 import {number,valid,publicRows,csv} from './lib/model.mjs';
 import {compareRanking,meetsChangeFilter,rankingTarget,rivalCircle,rankBand} from './lib/ranking-insights.mjs?v=20261209-ranking';
@@ -26,7 +26,7 @@ let recordMode='records',recordPerson=null,countOrder='count';
 let activityHour=null,activityTeam='',recordOperator='',recordStatus='';
 let pendingCase='';
 let trendOperator='',trendPeriod='all',trendPassed=false,trendSubmission='';
-let trendRequestedRevision=null,trendLoading=false,trendLoadError=false,trendResult,archiveSyncAttempt='';
+let trendRequestedRevision=null,trendLoading=false,trendLoadError=false,trendResult,archiveSyncAttempt='',archiveError='';
 let searchTimer, composingSearch=null, pickerComposing=false;
 const teamOrder=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
 const teamPicker=$('#team-picker');
@@ -561,7 +561,30 @@ function teamView(){const selected=data.total.find(t=>t.id===teamId)??data.total
  lastExport={name:selected.name+'队伍画像',headers:heads.map(h=>h.label??h),rows:data.operators.map(o=>[o.title,o.difficulty,...peers.map(t=>o.rows.find(r=>r.id===t.id)?.score),number(o.rows.find(r=>r.id===selected.id)?.score)?o.rows[0].score-o.rows.find(r=>r.id===selected.id).score:null,`${o.cases.filter(c=>!c.hidden).length}/${o.cases.filter(c=>c.hidden).length}`])};
  return `<div class="card"><div class="card-head"><div><h2>${esc(selected.name)} · 队伍战报</h2><small>总榜 #${selected.rank} · ${fmt(selected.score)} 分 · ${selected.submissionCount??0} 次官方累计提交</small></div></div><div class="filters"><select id="team">${data.total.map(t=>`<option value="${t.id}" ${t.id===teamId?'selected':''}>#${t.rank} ${esc(t.name)}</option>`).join('')}</select><select id="compare"><option value="">添加对比队伍（最多4队）</option>${data.total.filter(t=>t.id!==teamId&&!compare.has(t.id)).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select><button id="clear-compare" ${peers.length===1?'disabled':''}>清空对比</button></div></div><section class="card total-history" aria-label="官方总分走势"></section>${scoreTrend(selected)}<div class="card"><div class="card-head"><h2>当前算子表现</h2>${buttons()}</div>${caseGapChart(selected)}${table(heads,rows)}<div class="note">优先关注落后较多且难度较高的算子。分差是官方算子分差，尚未换算总榜权重；隐藏点不可观测，不能仅凭公开5点判断优化潜力。总榜累计提交次数与本站采集记录数口径不同。</div></div>`;
 }
-async function loadArchive(){if(archive&&!archive.offline&&(!data?.historyRevision||archive.historyRevision===data.historyRevision))return archive;if(!archivePromise)archivePromise=historySnapshot({previous:archive}).then(a=>archive=a).finally(()=>archivePromise=null);return archivePromise;}
+async function loadArchive(){
+  if(archive&&!archive.offline&&(!data?.historyRevision||archive.historyRevision===data.historyRevision))return archive;
+  if(!archivePromise){
+    archiveError='';
+    archivePromise=historySnapshot({
+      previous:archive,
+      targetRevision:data?.historyRevision,
+      onPreview:preview=>{
+        if(!archive){
+          archive=preview;
+          if(['teams','submissions','drops','tbest'].includes(view))render();
+        }
+      },
+    }).then(a=>{
+      archive=a;
+      archiveError='';
+      return a;
+    }).catch(error=>{
+      archiveError=error.message;
+      throw error;
+    }).finally(()=>{archivePromise=null});
+  }
+  return archivePromise;
+}
 
 let indexedArchive;
 function submissionIndex(){
@@ -620,13 +643,10 @@ function submissionTable(rows,mode,now){
 
 function submissionsView(){
   const revision=data.historyRevision??data.revision??data.capturedAt;
-  if(archive&&(archive.offline||(data.historyRevision&&archive.historyRevision!==data.historyRevision))&&archiveSyncAttempt!==revision&&!archivePromise){
+  const needSync=!archive||archive.offline||(data.historyRevision&&archive.historyRevision!==data.historyRevision);
+  if(needSync&&archiveSyncAttempt!==revision&&!archivePromise){
     archiveSyncAttempt=revision;
-    loadArchive().then(value=>{if(view==='submissions'){if(!value.offline&&(!data.historyRevision||value.historyRevision===data.historyRevision))render();else freshness()}}).catch(()=>{});
-  }
-  if(!archive){
-    loadArchive().then(()=>{if(view==='submissions')render()}).catch(error=>$('#notice').textContent=error.message);
-    return '<div class="empty">正在读取历史账本…</div>';
+    loadArchive().then(value=>{if(view==='submissions'){if(!value.offline&&(!data.historyRevision||value.historyRevision===data.historyRevision))render();else freshness()}}).catch(()=>{if(view==='submissions')render()});
   }
   const {rows:all,statuses,teams}=submissionIndex();
   const now=latestBoardTime();
@@ -655,8 +675,11 @@ function submissionsView(){
   const statusFilter=`<select id="record-status" aria-label="按提交状态筛选">
     <option value="">全部状态</option>${statuses.map(value=>`
       <option value="${esc(value)}" ${recordStatus===value?'selected':''}>${esc(value)}</option>`).join('')}</select>`;
+  const syncBanner=!archive&&archiveError?`<div class="trend-load-error">历史账本读取失败（${esc(archiveError)}），当前仅展示最新榜单提交 <button data-archive-retry>重试</button></div>`:
+    !archive?'<p class="chart-empty" role="status">正在后台同步完整历史账本，当前先展示最新榜单提交…</p>':'';
   return `<div class="card"><div class="card-head"><div><h2>已采集提交记录</h2>
-    <small>${all.length.toLocaleString('zh-CN')} 条 · 自 ${date(archive.startedAt)} 开始</small></div>${buttons()}</div>
+    <small>${all.length.toLocaleString('zh-CN')} 条${archive?.startedAt?' · 自 '+date(archive.startedAt)+' 开始':' · 实时榜单预览'}</small></div>${buttons()}</div>
+    ${syncBanner}
     ${filters(operatorFilter+statusFilter)}
     <div class="record-bar">
       <div class="view-switch" role="group" aria-label="提交统计视图">${tabs}</div>
@@ -738,8 +761,11 @@ function tbestView(){
     loadArchive().then(result=>{if(view==='tbest'){if(!result.offline&&(!data.historyRevision||result.historyRevision===data.historyRevision))render();else freshness()}}).catch(()=>{});
   }
   if(!archive){
-    loadArchive().then(()=>{if(view==='tbest')render()}).catch(error=>$('#notice').textContent=error.message);
-    return '<div class="empty">正在读取 TBest 变化…</div>';
+    if(archiveSyncAttempt!==revision&&!archivePromise){
+      archiveSyncAttempt=revision;
+      loadArchive().then(()=>{if(view==='tbest')render()}).catch(()=>{if(view==='tbest')render()});
+    }
+    return archiveError?`<div class="chart-empty">TBest 历史读取失败（${esc(archiveError)}） <button data-archive-retry>重试</button></div>`:'<div class="empty">正在读取 TBest 变化…</div>';
   }
   const operator=op(),visible=operator.cases.filter(point=>!point.hidden&&!point.unavailable);
   const point=visible.find(entry=>entry.id===caseId)??visible[0];
@@ -892,6 +918,12 @@ function download(content,type,filename){const url=URL.createObjectURL(new Blob(
 async function image(target,copy=false){const {toBlob}=await import('./lib/html-to-image.mjs');const buttons=target.querySelectorAll('button');try{const blob=await toBlob(target,{pixelRatio:1.5,backgroundColor:getComputedStyle(document.documentElement).getPropertyValue('--panel').trim(),filter:n=>!n.matches?.('.tools,.filters,.pager')});if(!blob)throw Error('生成失败');if(copy&&navigator.clipboard?.write&&globalThis.ClipboardItem){await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);alert('图片已复制')}else download(blob,'image/png','ICT-'+view+'.png')}catch(e){alert('图片导出失败：'+e.message)}}
 
 function handleChartAction(button){
+  if(button.hasAttribute('data-archive-retry')){
+    archiveSyncAttempt='';
+    archiveError='';
+    render();
+    return true;
+  }
   if(button.hasAttribute('data-drop-retry')){
     dropRequest='';
     render();
