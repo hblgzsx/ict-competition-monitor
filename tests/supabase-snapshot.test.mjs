@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyBoardChanges,applyHistoryChanges} from '../lib/supabase-snapshot.mjs';
+import {applyBoardChanges,applyHistoryChanges,compactRow} from '../lib/supabase-snapshot.mjs';
+import {publicRows} from '../lib/model.mjs';
+import {teamCaseGaps} from '../lib/race-insights.mjs';
+import {scoreDrops} from '../lib/score-drops.mjs';
 import {serveMonitor} from '../supabase/functions/ict-monitor/server.mjs';
 import {gzipSync} from 'node:zlib';
 import operators from '../data/operators.json' with {type:'json'};
@@ -162,4 +165,37 @@ test('cold /api/latest assembles per-board small reads and caches subsequent rea
   const second=await (await handle(new Request('https://test.invalid/ict-monitor/api/latest'))).json();
   assert.equal(second.total[0].score,100);
   assert.equal(readCalls.length,coldReads); // Served directly from Edge status + snapshot cache
+});
+
+test('compactRow trims trailing null/Hidden padding while preserving public case indices and downstream analytics',()=>{
+  const row={
+    id:'t1',rank:1,score:80,status:'Pass',submissionId:'s2',submittedAt:'2026-12-16T12:00:00Z',
+    times:[4.2,null,5.1,null,null,null],
+    statuses:['Pass','Wrong Answer','Pass','Hidden','Hidden','Hidden'],
+  };
+  const compacted=compactRow(row);
+  assert.deepEqual(compacted.times,[4.2,null,5.1]);
+  assert.deepEqual(compacted.statuses,['Pass','Wrong Answer','Pass']);
+  const failed=compactRow({...row,times:[null,null,null],statuses:['Wrong Answer','Hidden','Hidden']});
+  assert.deepEqual(failed.times,[]);
+  assert.deepEqual(failed.statuses,['Wrong Answer']);
+  const op={
+    id:'op',title:'Op',difficulty:2,capturedAt:'2026-12-16T12:05:00Z',
+    cases:[
+      {id:'c1',index:1,hidden:false,tbest:2.1},
+      {id:'c2',index:2,hidden:false,tbest:3.0},
+      {id:'c3',index:3,hidden:false,tbest:5.0},
+      {id:'c4',index:4,hidden:true,tbest:null},
+      {id:'c5',index:5,hidden:true,tbest:null},
+    ],
+    rows:[compacted],
+  };
+  assert.equal(publicRows(op,'c1')[0].time,4.2);
+  assert.equal(publicRows(op,'c3')[0].time,5.1);
+  assert.deepEqual(publicRows(op,'c4'),[]);
+  assert.deepEqual(teamCaseGaps([op],'t1').map(g=>g.point.index),[1,3]);
+  const prior=compactRow({...row,operatorId:'op',submissionId:'s1',score:90,submittedAt:'2026-12-16T11:00:00Z',times:[2.1,null,5.0,null,null]});
+  const [drop]=scoreDrops({total:[{id:'t1',rank:1,score:180}],operators:[op]},[prior]);
+  assert.equal(drop.items[0].slower,2);
+  assert.equal(drop.items[0].visible,2);
 });

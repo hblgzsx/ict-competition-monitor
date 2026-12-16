@@ -1,6 +1,6 @@
 import {readFile,writeFile,rename} from 'node:fs/promises';
 import {cloudEndpoint} from '../lib/live-source.mjs';
-import {applyHistoryChanges} from '../lib/supabase-snapshot.mjs';
+import {applyHistoryChanges,compactRow} from '../lib/supabase-snapshot.mjs';
 
 const previous=JSON.parse(await readFile('data/latest.json','utf8'));
 let previousArchive=null;
@@ -57,6 +57,11 @@ if(archive.schemaVersion!==1||archive.operators?.length!==10||!archive.total?.le
   throw Error('云端归档不完整');
 }
 checkFreshness(archive);
+archive={
+  ...archive,
+  operators:archive.operators.map(op=>({...op,rows:op.rows.map(compactRow)})),
+  submissions:Object.fromEntries(Object.entries(archive.submissions).map(([k,v])=>[k,compactRow(v)])),
+};
 const {submissions,events,startedAt,...latest}=archive;
 for(const [name,value] of [['archive.json',archive],['latest.json',latest],['status.json',{capturedAt:latest.capturedAt,revision:latest.revision,teams:latest.total.length,operators:latest.operators.length}]]){
   await writeFile('data/'+name+'.tmp',JSON.stringify(value));

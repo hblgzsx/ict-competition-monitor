@@ -1,7 +1,7 @@
 import { collectOperator, collectTotal } from "../../../cloudflare/sampler.mjs";
 import { mapConcurrent } from "../../../lib/concurrency.mjs";
 import { stableOperator } from "../../../lib/collect-resilience.mjs";
-import { applyBoardChanges } from "../../../lib/supabase-snapshot.mjs";
+import { applyBoardChanges, compactRow } from "../../../lib/supabase-snapshot.mjs";
 import operators from "../../../data/operators.json" with { type: "json" };
 
 const parts = ["total", ...operators.map(({id}) => id)];
@@ -209,7 +209,9 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
       for (const board of boards) {
         try {
           if (await ingestWithRetry({p_token:token, p_id:board.id, p_at:board.capturedAt,
-            p_metadata:{...board.metadata,standby:"github"}, p_rows:board.rows, p_error:null})) {
+            p_metadata:{...board.metadata,standby:"github"},
+            p_rows:board.id === "total" ? board.rows : board.rows.map(compactRow),
+            p_error:null})) {
             saved++;
           }
         } catch (error) {
@@ -275,7 +277,7 @@ export function serveMonitor({projectUrl, serviceKey, cronSecret, standbyToken, 
             {attempts: 3, delayMs: 300, signal: cutoff},
           );
           const saved = await enqueueWrite(() => ingestWithRetry(
-            {...parameters, p_at: capturedAt, p_metadata: metadata, p_rows: rows, p_error: null},
+            {...parameters, p_at: capturedAt, p_metadata: metadata, p_rows: rows.map(compactRow), p_error: null},
             cutoff,
           ));
           return {id, ok: saved, rows: rows.length};
